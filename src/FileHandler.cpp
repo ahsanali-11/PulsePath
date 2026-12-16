@@ -1,4 +1,5 @@
 #include "FileHandler.h"
+#include <climits>
 #include <fstream>
 #include <sstream>
 using namespace std;
@@ -97,6 +98,25 @@ static bool parseInt(const string& text, int& value) {
         result = result * 10 + (text[i] - '0');
     }
     value = negative ? -result : result;
+    return true;
+}
+
+static bool parseNonNegativeLongLong(const string& text, long long& value) {
+    if (text.empty()) {
+        return false;
+    }
+    long long result = 0;
+    for (size_t i = 0; i < text.size(); i++) {
+        if (text[i] < '0' || text[i] > '9') {
+            return false;
+        }
+        int digit = text[i] - '0';
+        if (result > (LLONG_MAX - digit) / 10) {
+            return false;
+        }
+        result = result * 10 + digit;
+    }
+    value = result;
     return true;
 }
 
@@ -514,7 +534,7 @@ static bool readCaseLine(System& sys, LineReader& reader, const string& path, in
     int lineNo = reader.getLineNumber();
     string formatHelp = "a case line must be: id name type location severity status ambulanceId "
                              "hospitalId sequence historyCount, then a status and an event number "
-                             "for each history entry.";
+                             "for each history entry, optionally followed by the hospital arrival timestamp.";
 
     int id = 0;
     int location = 0;
@@ -542,8 +562,17 @@ static bool readCaseLine(System& sys, LineReader& reader, const string& path, in
                                         + intToText(expectedEntries) + ".");
         return false;
     }
-    if (wordCount != 10 + 2 * historyCount) {
+    int historyWordCount = 10 + 2 * historyCount;
+    if (wordCount != historyWordCount && wordCount != historyWordCount + 1) {
         message = errorAt(path, lineNo, formatHelp);
+        return false;
+    }
+    long long deliveredAt = 0;
+    if (wordCount == historyWordCount + 1
+        && (!parseNonNegativeLongLong(words[historyWordCount], deliveredAt)
+            || (status < DELIVERED && deliveredAt != 0))) {
+        message = errorAt(path, lineNo, "hospital arrival timestamp must be a non-negative whole number and "
+                                        "can only be set for a Delivered or Discharged case.");
         return false;
     }
 
@@ -593,6 +622,7 @@ static bool readCaseLine(System& sys, LineReader& reader, const string& path, in
     emergency.ambulanceId = ambulanceId;
     emergency.hospitalId = hospitalId;
     emergency.status = status;
+    emergency.deliveredAt = deliveredAt;
 
     int previousEvent = 0;
     for (int k = 0; k < historyCount; k++) {
@@ -776,6 +806,7 @@ static void writeCaseLines(ofstream& file, const System& sys, const LinkedList<i
         for (ListNode<StatusEntry>* entry = emergency->history.getHead(); entry != nullptr; entry = entry->next) {
             file << " " << statusToString(entry->data.status) << " " << entry->data.eventNumber;
         }
+        file << " " << emergency->deliveredAt;
         file << "\n";
     }
 }

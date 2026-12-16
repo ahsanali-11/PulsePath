@@ -1,10 +1,12 @@
 #include <cmath>
 #include <direct.h>
+#include <ctime>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
 #include <SFML/Graphics.hpp>
+#include "SfmlCompat.h"
 #include "System.h"
 #include "FileHandler.h"
 #include "Widgets.h"
@@ -35,6 +37,7 @@ static float RES_H = 228.f;
 static const int MAX_FIELDS = 5;
 static const int MAX_LINES = 18;
 static const int MAX_ROW_HITS = 24;
+static const int RECORDS_PAGE_SIZE = 16;
 static int WAITING_VISIBLE = 7;
 static int PROGRESS_VISIBLE = 6;
 static int RESOURCE_VISIBLE = 9;
@@ -108,6 +111,22 @@ static string fitText(const string& text, size_t maxChars) {
         return text.substr(0, maxChars);
     }
     return text.substr(0, maxChars - 3) + "...";
+}
+
+static string timestampToText(long long timestamp) {
+    if (timestamp <= 0) {
+        return "Not recorded";
+    }
+    time_t rawTime = static_cast<time_t>(timestamp);
+    tm* localTime = localtime(&rawTime);
+    if (localTime == nullptr) {
+        return "Unavailable";
+    }
+    char buffer[32];
+    if (strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", localTime) == 0) {
+        return "Unavailable";
+    }
+    return buffer;
 }
 
 // Accepts an optional minus sign and 1 to 9 digits. Nothing else.
@@ -257,18 +276,19 @@ static sf::Vector2f nodeScreenPos(const Graph& graph, const MapTransform& t, int
 
 static void drawText(sf::RenderWindow& window, const sf::Font& font, const string& text,
                      float x, float y, unsigned size, sf::Color color) {
-    sf::Text t(text, font, size);
-    t.setPosition(x, y);
+    sf::Text t = ppMakeText(text, font, size);
+    t.setPosition(sf::Vector2f(x, y));
     t.setFillColor(color);
     window.draw(t);
 }
 
 static void drawCentered(sf::RenderWindow& window, const sf::Font& font, const string& text,
                          float cx, float cy, unsigned size, sf::Color color) {
-    sf::Text t(text, font, size);
+    sf::Text t = ppMakeText(text, font, size);
     sf::FloatRect b = t.getLocalBounds();
-    t.setOrigin(b.left + b.width / 2.f, b.top + b.height / 2.f);
-    t.setPosition(cx, cy);
+    t.setOrigin(sf::Vector2f(ppRectLeft(b) + ppRectWidth(b) / 2.f,
+                             ppRectTop(b) + ppRectHeight(b) / 2.f));
+    t.setPosition(sf::Vector2f(cx, cy));
     t.setFillColor(color);
     window.draw(t);
 }
@@ -278,55 +298,83 @@ static void drawLine(sf::RenderWindow& window, sf::Vector2f a, sf::Vector2f b, f
     float dy = b.y - a.y;
     float length = sqrt(dx * dx + dy * dy);
     sf::RectangleShape line(sf::Vector2f(length, thickness));
-    line.setOrigin(0.f, thickness / 2.f);
+    line.setOrigin(sf::Vector2f(0.f, thickness / 2.f));
     line.setPosition(a);
-    line.setRotation(static_cast<float>(atan2(dy, dx) * 180.0 / 3.14159265358979));
+    line.setRotation(ppDegrees(static_cast<float>(atan2(dy, dx) * 180.0 / 3.14159265358979)));
     line.setFillColor(color);
     window.draw(line);
 }
 
+static const sf::Color UI_BACKGROUND(10, 17, 28);
+static const sf::Color UI_SURFACE(20, 30, 43);
+static const sf::Color UI_SURFACE_ALT(26, 39, 55);
+static const sf::Color UI_BORDER(48, 65, 85);
+static const sf::Color UI_TEXT(232, 239, 248);
+static const sf::Color UI_MUTED(153, 170, 192);
+static const sf::Color UI_BLUE(95, 164, 232);
+
 static void drawPanel(sf::RenderWindow& window, const sf::Font& font, const string& title,
                       float x, float y, float w, float h) {
-    sf::RectangleShape panel(sf::Vector2f(w, h));
-    panel.setPosition(x, y);
-    panel.setFillColor(sf::Color(22, 27, 38));
-    panel.setOutlineThickness(1.f);
-    panel.setOutlineColor(sf::Color(58, 72, 98));
-    window.draw(panel);
-
-    sf::RectangleShape headerBar(sf::Vector2f(w, 30.f));
-    headerBar.setPosition(x, y);
-    headerBar.setFillColor(sf::Color(30, 38, 54));
-    window.draw(headerBar);
+    drawUiRoundedRect(window, x, y + 2.f, w, h, 12.f, sf::Color(0, 0, 0, 45));
+    drawUiRoundedRect(window, x, y, w, h, 12.f, UI_SURFACE, UI_BORDER, 1.f);
+    drawUiRoundedRect(window, x + 1.f, y + 1.f, w - 2.f, 31.f, 10.f, UI_SURFACE_ALT);
+    sf::RectangleShape headerLower(sf::Vector2f(w - 2.f, 15.f));
+    headerLower.setPosition(sf::Vector2f(x + 1.f, y + 17.f));
+    headerLower.setFillColor(UI_SURFACE_ALT);
+    window.draw(headerLower);
 
     sf::RectangleShape headerAccent(sf::Vector2f(3.f, 18.f));
-    headerAccent.setPosition(x + 8.f, y + 6.f);
-    headerAccent.setFillColor(sf::Color(75, 165, 245));
+    headerAccent.setPosition(sf::Vector2f(x + 10.f, y + 7.f));
+    headerAccent.setFillColor(UI_BLUE);
     window.draw(headerAccent);
 
-    sf::RectangleShape headerLine(sf::Vector2f(w, 1.f));
-    headerLine.setPosition(x, y + 30.f);
-    headerLine.setFillColor(sf::Color(52, 66, 90));
+    sf::RectangleShape headerLine(sf::Vector2f(w - 2.f, 1.f));
+    headerLine.setPosition(sf::Vector2f(x + 1.f, y + 31.f));
+    headerLine.setFillColor(sf::Color(39, 54, 72));
     window.draw(headerLine);
 
-    drawText(window, font, title, x + 17.f, y + 6.f, 14, sf::Color(180, 212, 255));
+    drawText(window, font, ppFitTextToWidth(title, font, 13, w - 76.f),
+             x + 21.f, y + 7.f, 13, sf::Color(218, 231, 248));
 }
 
 static sf::Color severityColor(int severity) {
-    if (severity >= 5) return sf::Color(235, 82, 82);
-    if (severity == 4) return sf::Color(240, 150, 55);
-    if (severity == 3) return sf::Color(230, 205, 75);
-    if (severity == 2) return sf::Color(115, 195, 235);
-    return sf::Color(175, 190, 210);
+    if (severity >= 4) return sf::Color(235, 82, 82);
+    if (severity == 3) return sf::Color(240, 150, 55);
+    return sf::Color(238, 198, 52);
+}
+
+static sf::Color routePatientColor(bool recommended) {
+    return recommended ? sf::Color(55, 135, 255) : sf::Color(255, 165, 0);
+}
+
+static sf::Color routeHospitalColor(bool recommended) {
+    return recommended ? sf::Color(50, 205, 90) : sf::Color(235, 82, 82);
 }
 
 static void drawPill(sf::RenderWindow& window, const sf::Font& font, const string& text,
                      float x, float y, float w, float h, sf::Color fill, sf::Color textColor) {
-    sf::RectangleShape pill(sf::Vector2f(w, h));
-    pill.setPosition(x, y);
-    pill.setFillColor(fill);
-    window.draw(pill);
+    drawUiRoundedRect(window, x, y, w, h, h * 0.5f, fill);
     drawCentered(window, font, text, x + w / 2.f, y + h / 2.f - 1.f, 12, textColor);
+}
+
+static void drawInteractiveRow(sf::RenderWindow& window, float x, float y, float w, float h,
+                               bool selected, bool hovered, sf::Color accent) {
+    sf::Color fill = selected ? sf::Color(35, 57, 82)
+                              : (hovered ? sf::Color(31, 48, 67) : sf::Color(23, 35, 49));
+    sf::Color outline = selected ? sf::Color(76, 130, 187) : sf::Color(40, 55, 72);
+    drawUiRoundedRect(window, x, y, w, h, 6.f, fill, outline, 1.f);
+    drawUiRoundedRect(window, x + 1.f, y + 4.f, 3.f, h - 8.f, 2.f, accent);
+}
+
+static void drawInlineAction(sf::RenderWindow& window, const sf::Font& font, const string& label,
+                             float x, float y, float w, float h, bool hovered) {
+    bool pressed = hovered && sf::Mouse::isButtonPressed(PP_MOUSE_LEFT);
+    sf::Color fill = pressed ? sf::Color(27, 80, 68)
+                             : (hovered ? sf::Color(42, 119, 97) : sf::Color(34, 101, 83));
+    drawUiRoundedRect(window, x, y + 1.f, w, h, 6.f, sf::Color(0, 0, 0, 42));
+    drawUiRoundedRect(window, x, y + (pressed ? 1.f : 0.f), w, h, 6.f,
+                      fill, sf::Color(60, 137, 113), 1.f);
+    drawCentered(window, font, label, x + w / 2.f, y + h / 2.f - 1.f, 10, UI_TEXT);
 }
 
 static void drawRoute(sf::RenderWindow& window, const Graph& graph, const MapTransform& t,
@@ -344,29 +392,21 @@ static void drawRoute(sf::RenderWindow& window, const Graph& graph, const MapTra
 static void drawHospitalIcon(sf::RenderWindow& window, const sf::Font& font,
                              float x, float y, const string& label, bool hasFreeBed) {
     sf::Color bodyColor = hasFreeBed ? sf::Color(192, 46, 58) : sf::Color(102, 42, 48);
-    sf::Text measure(label, font, 10);
-    float boxW = measure.getLocalBounds().width + 24.f;
+    sf::Text measure = ppMakeText(label, font, 10);
+    float boxW = ppRectWidth(measure.getLocalBounds()) + 24.f;
     if (boxW < 52.f) boxW = 52.f;
 
-    sf::RectangleShape roof(sf::Vector2f(16.f, 4.f));
-    roof.setPosition(x + (boxW - 16.f) * 0.5f, y - 4.f);
-    roof.setFillColor(sf::Color(240, 244, 250));
-    window.draw(roof);
-
-    sf::RectangleShape box(sf::Vector2f(boxW, 18.f));
-    box.setPosition(x, y);
-    box.setFillColor(bodyColor);
-    box.setOutlineThickness(1.f);
-    box.setOutlineColor(sf::Color::White);
-    window.draw(box);
+    drawUiRoundedRect(window, x + (boxW - 16.f) * 0.5f, y - 4.f, 16.f, 4.f, 2.f,
+                      sf::Color(202, 216, 233));
+    drawUiRoundedRect(window, x, y, boxW, 18.f, 5.f, bodyColor, sf::Color(224, 187, 190), 1.f);
 
     // White medical cross on the left
     sf::RectangleShape crossH(sf::Vector2f(9.f, 2.8f));
-    crossH.setPosition(x + 4.f, y + 7.6f);
+    crossH.setPosition(sf::Vector2f(x + 4.f, y + 7.6f));
     crossH.setFillColor(sf::Color::White);
     window.draw(crossH);
     sf::RectangleShape crossV(sf::Vector2f(2.8f, 9.f));
-    crossV.setPosition(x + 7.1f, y + 4.5f);
+    crossV.setPosition(sf::Vector2f(x + 7.1f, y + 4.5f));
     crossV.setFillColor(sf::Color::White);
     window.draw(crossV);
 
@@ -376,12 +416,12 @@ static void drawHospitalIcon(sf::RenderWindow& window, const sf::Font& font,
 // Static Patient icon: person silhouette inside a colored badge beside the patient's node
 static void drawPatientIcon(sf::RenderWindow& window, const sf::Font& font,
                             float cx, float cy, int caseId, int severity, bool isDispatched) {
-    sf::Color badgeFill = isDispatched ? sf::Color(235, 130, 38) : sf::Color(238, 198, 52);
-    sf::Color borderCol = severityColor(severity);
+    sf::Color badgeFill = severityColor(severity);
+    sf::Color borderCol = isDispatched ? sf::Color(255, 145, 45) : sf::Color::White;
 
     sf::CircleShape badge(11.f);
-    badge.setOrigin(11.f, 11.f);
-    badge.setPosition(cx, cy);
+    badge.setOrigin(sf::Vector2f(11.f, 11.f));
+    badge.setPosition(sf::Vector2f(cx, cy));
     badge.setFillColor(badgeFill);
     badge.setOutlineThickness(2.f);
     badge.setOutlineColor(borderCol);
@@ -389,25 +429,23 @@ static void drawPatientIcon(sf::RenderWindow& window, const sf::Font& font,
 
     // Person head + shoulders silhouette
     sf::CircleShape head(3.2f);
-    head.setOrigin(3.2f, 3.2f);
-    head.setPosition(cx, cy - 4.f);
+    head.setOrigin(sf::Vector2f(3.2f, 3.2f));
+    head.setPosition(sf::Vector2f(cx, cy - 4.f));
     head.setFillColor(sf::Color(22, 26, 36));
     window.draw(head);
 
     sf::RectangleShape torso(sf::Vector2f(10.f, 6.f));
-    torso.setOrigin(5.f, 0.f);
-    torso.setPosition(cx, cy + 0.5f);
+    torso.setOrigin(sf::Vector2f(5.f, 0.f));
+    torso.setPosition(sf::Vector2f(cx, cy + 0.5f));
     torso.setFillColor(sf::Color(22, 26, 36));
     window.draw(torso);
 
     // Small case tag underneath
     sf::RectangleShape tag(sf::Vector2f(32.f, 12.f));
-    tag.setOrigin(16.f, 0.f);
-    tag.setPosition(cx, cy + 12.f);
-    tag.setFillColor(sf::Color(18, 22, 32, 230));
-    tag.setOutlineThickness(1.f);
-    tag.setOutlineColor(badgeFill);
-    window.draw(tag);
+    tag.setOrigin(sf::Vector2f(16.f, 0.f));
+    tag.setPosition(sf::Vector2f(cx, cy + 12.f));
+    drawUiRoundedRect(window, cx - 16.f, cy + 12.f, 32.f, 12.f, 4.f,
+                      sf::Color(14, 23, 34, 240), badgeFill, 1.f);
     drawCentered(window, font, "P#" + intToText(caseId), cx, cy + 17.5f, 9, sf::Color(255, 240, 180));
 }
 
@@ -417,8 +455,8 @@ static void drawAmbulanceIcon(sf::RenderWindow& window, const sf::Font& font,
                               bool isFree, bool isMoving, bool facingLeft, bool sirenRed) {
     if (isMoving) {
         sf::CircleShape glow(22.f);
-        glow.setOrigin(22.f, 22.f);
-        glow.setPosition(cx, cy);
+        glow.setOrigin(sf::Vector2f(22.f, 22.f));
+        glow.setPosition(sf::Vector2f(cx, cy));
         glow.setFillColor(sf::Color(55, 210, 230, 55));
         glow.setOutlineThickness(1.5f);
         glow.setOutlineColor(sf::Color(110, 235, 255, 180));
@@ -432,8 +470,8 @@ static void drawAmbulanceIcon(sf::RenderWindow& window, const sf::Font& font,
 
     // Main rear box
     sf::RectangleShape body(sf::Vector2f(22.f, 13.f));
-    body.setOrigin(11.f, 6.5f);
-    body.setPosition(cx - dir * 4.f, cy - 1.f);
+    body.setOrigin(sf::Vector2f(11.f, 6.5f));
+    body.setPosition(sf::Vector2f(cx - dir * 4.f, cy - 1.f));
     body.setFillColor(bodyFill);
     body.setOutlineThickness(1.f);
     body.setOutlineColor(accentFill);
@@ -441,8 +479,8 @@ static void drawAmbulanceIcon(sf::RenderWindow& window, const sf::Font& font,
 
     // Front cab
     sf::RectangleShape cab(sf::Vector2f(9.f, 9.f));
-    cab.setOrigin(4.5f, 4.5f);
-    cab.setPosition(cx + dir * 11.5f, cy + 1.f);
+    cab.setOrigin(sf::Vector2f(4.5f, 4.5f));
+    cab.setPosition(sf::Vector2f(cx + dir * 11.5f, cy + 1.f));
     cab.setFillColor(bodyFill);
     cab.setOutlineThickness(1.f);
     cab.setOutlineColor(accentFill);
@@ -450,43 +488,43 @@ static void drawAmbulanceIcon(sf::RenderWindow& window, const sf::Font& font,
 
     // Windshield
     sf::RectangleShape glass(sf::Vector2f(5.f, 4.5f));
-    glass.setOrigin(2.5f, 2.25f);
-    glass.setPosition(cx + dir * 12.5f, cy - 0.5f);
+    glass.setOrigin(sf::Vector2f(2.5f, 2.25f));
+    glass.setPosition(sf::Vector2f(cx + dir * 12.5f, cy - 0.5f));
     glass.setFillColor(sf::Color(65, 125, 195));
     window.draw(glass);
 
     // Roof siren light
     sf::RectangleShape siren(sf::Vector2f(6.f, 3.f));
-    siren.setOrigin(3.f, 1.5f);
-    siren.setPosition(cx + dir * 2.f, cy - 9.f);
+    siren.setOrigin(sf::Vector2f(3.f, 1.5f));
+    siren.setPosition(sf::Vector2f(cx + dir * 2.f, cy - 9.f));
     siren.setFillColor(isMoving ? (sirenRed ? sf::Color(255, 65, 65) : sf::Color(70, 165, 255))
                                 : accentFill);
     window.draw(siren);
 
     // Medical cross on cargo side
     sf::RectangleShape ch(sf::Vector2f(7.f, 2.2f));
-    ch.setOrigin(3.5f, 1.1f);
-    ch.setPosition(cx - dir * 4.f, cy - 1.f);
+    ch.setOrigin(sf::Vector2f(3.5f, 1.1f));
+    ch.setPosition(sf::Vector2f(cx - dir * 4.f, cy - 1.f));
     ch.setFillColor(accentFill);
     window.draw(ch);
     sf::RectangleShape cv(sf::Vector2f(2.2f, 7.f));
-    cv.setOrigin(1.1f, 3.5f);
-    cv.setPosition(cx - dir * 4.f, cy - 1.f);
+    cv.setOrigin(sf::Vector2f(1.1f, 3.5f));
+    cv.setPosition(sf::Vector2f(cx - dir * 4.f, cy - 1.f));
     cv.setFillColor(accentFill);
     window.draw(cv);
 
     // Wheels
     sf::CircleShape w1(3.f);
-    w1.setOrigin(3.f, 3.f);
-    w1.setPosition(cx - 8.f, cy + 6.5f);
+    w1.setOrigin(sf::Vector2f(3.f, 3.f));
+    w1.setPosition(sf::Vector2f(cx - 8.f, cy + 6.5f));
     w1.setFillColor(sf::Color(28, 32, 42));
     w1.setOutlineThickness(1.f);
     w1.setOutlineColor(sf::Color(190, 200, 215));
     window.draw(w1);
 
     sf::CircleShape w2(3.f);
-    w2.setOrigin(3.f, 3.f);
-    w2.setPosition(cx + 8.f, cy + 6.5f);
+    w2.setOrigin(sf::Vector2f(3.f, 3.f));
+    w2.setPosition(sf::Vector2f(cx + 8.f, cy + 6.5f));
     w2.setFillColor(sf::Color(28, 32, 42));
     w2.setOutlineThickness(1.f);
     w2.setOutlineColor(sf::Color(190, 200, 215));
@@ -494,8 +532,8 @@ static void drawAmbulanceIcon(sf::RenderWindow& window, const sf::Font& font,
 
     // ID pill above vehicle
     sf::RectangleShape tag(sf::Vector2f(24.f, 12.f));
-    tag.setOrigin(12.f, 6.f);
-    tag.setPosition(cx, cy - 17.f);
+    tag.setOrigin(sf::Vector2f(12.f, 6.f));
+    tag.setPosition(sf::Vector2f(cx, cy - 17.f));
     tag.setFillColor(accentFill);
     tag.setOutlineThickness(1.f);
     tag.setOutlineColor(sf::Color::White);
@@ -524,6 +562,7 @@ struct AppState {
     string folder;
     DispatchInfo route;
     bool hasRoute;
+    bool routePreDispatch;
     HashTable<DispatchInfo> savedRoutes;
     DispatchInfo departRoute;
     bool isDeparting;
@@ -539,6 +578,7 @@ struct AppState {
     int ambulanceScroll;
     int hospitalScroll;
     int historyPage;
+    int recordsPage;
 
     string status;
     StatusKind statusKind;
@@ -552,6 +592,8 @@ struct AppState {
     int waitingHitCount;
     RowHit progressHits[MAX_ROW_HITS];
     int progressHitCount;
+    RowHit deliverHits[MAX_ROW_HITS];
+    int deliverHitCount;
     RowHit ambulanceHits[MAX_ROW_HITS];
     int ambulanceHitCount;
     RowHit hospitalHits[MAX_ROW_HITS];
@@ -560,15 +602,21 @@ struct AppState {
     // Interactive history dialog row hit targets
     RowHit historyHits[HISTORY_PAGE_SIZE];
     int historyHitCount;
+    RowHit recordsHits[RECORDS_PAGE_SIZE];
+    int recordsHitCount;
+    RowHit recordsDischargeHits[RECORDS_PAGE_SIZE];
+    int recordsDischargeHitCount;
 
         AppState()
-        : screen(SCREEN_FRONT), sys(nullptr), folder("data"), hasRoute(false), isDeparting(false),
+        : screen(SCREEN_FRONT), sys(nullptr), folder("data"), hasRoute(false), routePreDispatch(false),
+          isDeparting(false),
           dirty(false), shouldClose(false),
           selectedCaseId(NO_ID), selectedNode(-1), hoveredNode(-1),
-          waitingScroll(0), progressScroll(0), ambulanceScroll(0), hospitalScroll(0), historyPage(0),
+          waitingScroll(0), progressScroll(0), ambulanceScroll(0), hospitalScroll(0), historyPage(0), recordsPage(0),
           statusKind(STATUS_INFO), lastClickedCaseId(NO_ID),
-          waitingHitCount(0), progressHitCount(0), ambulanceHitCount(0), hospitalHitCount(0),
-          historyHitCount(0) {}
+          waitingHitCount(0), progressHitCount(0), deliverHitCount(0),
+          ambulanceHitCount(0), hospitalHitCount(0),
+          historyHitCount(0), recordsHitCount(0), recordsDischargeHitCount(0) {}
 };
 
 static void setStatus(AppState& app, StatusKind kind, const string& msg) {
@@ -614,16 +662,27 @@ static bool resolveRouteForCase(AppState& app, int caseId, DispatchInfo& out) {
 }
 
 static void syncRouteForSelectedCase(AppState& app) {
-    if (app.selectedCaseId == NO_ID) {
-        app.hasRoute = false;
-        return;
+    const Emergency* selected = (app.selectedCaseId == NO_ID)
+                                ? nullptr : app.sys->findEmergency(app.selectedCaseId);
+    if (selected != nullptr && selected->status == DISPATCHED) {
+        DispatchInfo resolved;
+        if (resolveRouteForCase(app, app.selectedCaseId, resolved)) {
+            app.route = resolved;
+            app.hasRoute = true;
+            app.routePreDispatch = false;
+            return;
+        }
     }
-    DispatchInfo resolved;
-    if (resolveRouteForCase(app, app.selectedCaseId, resolved)) {
-        app.route = resolved;
+
+    DispatchInfo recommended;
+    string message;
+    if (app.sys->getRecommendedDispatch(recommended, message)) {
+        app.route = recommended;
         app.hasRoute = true;
+        app.routePreDispatch = true;
     } else {
         app.hasRoute = false;
+        app.routePreDispatch = false;
     }
 }
 
@@ -635,6 +694,24 @@ static void selectCase(AppState& app, InputBox& caseIdBox, int caseId) {
         caseIdBox.setText(intToText(caseId));
     }
     syncRouteForSelectedCase(app);
+}
+
+static bool markEmergencyDelivered(AppState& app, int caseId, string& message) {
+    DispatchInfo departInfo;
+    bool hadRoute = resolveRouteForCase(app, caseId, departInfo);
+    if (!app.sys->markDelivered(caseId, message)) {
+        return false;
+    }
+
+    app.dirty = true;
+    app.savedRoutes.remove(caseId);
+    if (hadRoute) {
+        app.departRoute = departInfo;
+        app.isDeparting = true;
+        app.animClock.restart();
+    }
+    syncRouteForSelectedCase(app);
+    return true;
 }
 
 static void collectInProgressIds(const System& sys, LinkedList<int>& outIds) {
@@ -781,24 +858,20 @@ static void drawMap(sf::RenderWindow& window, const sf::Font& font, const AppSta
     const Graph& graph = sys.getGraph();
     int nodeTotal = graph.getNodeCount();
 
-    sf::RectangleShape frame(sf::Vector2f(MAP_W, MAP_H));
-    frame.setPosition(MAP_X, MAP_Y);
-    frame.setFillColor(sf::Color(20, 24, 34));
-    frame.setOutlineThickness(1.f);
-    frame.setOutlineColor(sf::Color(64, 76, 98));
-    window.draw(frame);
+    drawUiRoundedRect(window, MAP_X, MAP_Y, MAP_W, MAP_H, 12.f,
+                      sf::Color(12, 21, 33), UI_BORDER, 1.f);
 
     // Subtle grid lines for spatial orientation
     for (float gx = 70.f; gx < MAP_W; gx += 70.f) {
         sf::RectangleShape vline(sf::Vector2f(1.f, MAP_DRAW_H));
-        vline.setPosition(MAP_X + gx, MAP_Y);
-        vline.setFillColor(sf::Color(28, 33, 46));
+        vline.setPosition(sf::Vector2f(MAP_X + gx, MAP_Y));
+        vline.setFillColor(sf::Color(20, 32, 46));
         window.draw(vline);
     }
     for (float gy = 70.f; gy < MAP_DRAW_H; gy += 70.f) {
         sf::RectangleShape hline(sf::Vector2f(MAP_W - 2.f, 1.f));
-        hline.setPosition(MAP_X + 1.f, MAP_Y + gy);
-        hline.setFillColor(sf::Color(28, 33, 46));
+        hline.setPosition(sf::Vector2f(MAP_X + 1.f, MAP_Y + gy));
+        hline.setFillColor(sf::Color(20, 32, 46));
         window.draw(hline);
     }
 
@@ -810,17 +883,18 @@ static void drawMap(sf::RenderWindow& window, const sf::Font& font, const AppSta
                 continue;
             }
             drawLine(window, nodeScreenPos(graph, t, i), nodeScreenPos(graph, t, road.to),
-                     2.f, sf::Color(95, 108, 132));
+                     2.f, sf::Color(57, 75, 96));
         }
     }
 
-    // Active dispatch route highlight (or departing trip highlight)
+    // Recommended routes are shown before dispatch; departing routes retain their dispatched colors.
     if (app.hasRoute) {
-        drawRoute(window, graph, t, app.route.routeToPatient, sf::Color(255, 150, 40));
-        drawRoute(window, graph, t, app.route.routeToHospital, sf::Color(55, 210, 230));
-    } else if (app.isDeparting) {
-        drawRoute(window, graph, t, app.departRoute.routeToPatient, sf::Color(255, 150, 40));
-        drawRoute(window, graph, t, app.departRoute.routeToHospital, sf::Color(55, 210, 230));
+        drawRoute(window, graph, t, app.route.routeToPatient, routePatientColor(app.routePreDispatch));
+        drawRoute(window, graph, t, app.route.routeToHospital, routeHospitalColor(app.routePreDispatch));
+    }
+    if (app.isDeparting) {
+        drawRoute(window, graph, t, app.departRoute.routeToPatient, routePatientColor(false));
+        drawRoute(window, graph, t, app.departRoute.routeToHospital, routeHospitalColor(false));
     }
 
     // Road length labels
@@ -834,11 +908,8 @@ static void drawMap(sf::RenderWindow& window, const sf::Font& font, const AppSta
             sf::Vector2f b = nodeScreenPos(graph, t, road.to);
             float mx = (a.x + b.x) / 2.f;
             float my = (a.y + b.y) / 2.f;
-            sf::RectangleShape bg(sf::Vector2f(20.f, 15.f));
-            bg.setOrigin(10.f, 7.5f);
-            bg.setPosition(mx, my);
-            bg.setFillColor(sf::Color(20, 24, 34, 210));
-            window.draw(bg);
+            drawUiRoundedRect(window, mx - 10.f, my - 7.5f, 20.f, 15.f, 5.f,
+                              sf::Color(12, 21, 33, 232));
             drawCentered(window, font, intToText(road.length), mx, my - 1.f, 11, sf::Color(195, 205, 220));
         }
     }
@@ -861,7 +932,7 @@ static void drawMap(sf::RenderWindow& window, const sf::Font& font, const AppSta
             continue;
         }
         sf::CircleShape ring(e->status == WAITING ? 15.f : 18.f);
-        ring.setOrigin(ring.getRadius(), ring.getRadius());
+        ring.setOrigin(sf::Vector2f(ring.getRadius(), ring.getRadius()));
         ring.setPosition(nodeScreenPos(graph, t, e->location));
         ring.setFillColor(sf::Color::Transparent);
         ring.setOutlineThickness(2.5f);
@@ -877,7 +948,7 @@ static void drawMap(sf::RenderWindow& window, const sf::Font& font, const AppSta
 
         if (isSelected) {
             sf::CircleShape selRing(18.f);
-            selRing.setOrigin(18.f, 18.f);
+            selRing.setOrigin(sf::Vector2f(18.f, 18.f));
             selRing.setPosition(p);
             selRing.setFillColor(sf::Color(70, 170, 255, 35));
             selRing.setOutlineThickness(2.f);
@@ -886,7 +957,7 @@ static void drawMap(sf::RenderWindow& window, const sf::Font& font, const AppSta
         }
 
         sf::CircleShape circle(8.f);
-        circle.setOrigin(8.f, 8.f);
+        circle.setOrigin(sf::Vector2f(8.f, 8.f));
         circle.setPosition(p);
         circle.setFillColor(isHovered ? sf::Color(100, 160, 250) : sf::Color(235, 240, 248));
         circle.setOutlineThickness(isHovered ? 3.f : 2.f);
@@ -894,13 +965,10 @@ static void drawMap(sf::RenderWindow& window, const sf::Font& font, const AppSta
         window.draw(circle);
 
         string dispName = prettyName(graph.getNodeInfo(i).name);
-        sf::Text nameMeasure(dispName, font, 10);
-        float lblW = nameMeasure.getLocalBounds().width + 8.f;
-        sf::RectangleShape lblBg(sf::Vector2f(lblW, 14.f));
-        lblBg.setOrigin(lblW * 0.5f, 7.f);
-        lblBg.setPosition(p.x, p.y + 16.f);
-        lblBg.setFillColor(sf::Color(16, 20, 30, 195));
-        window.draw(lblBg);
+        sf::Text nameMeasure = ppMakeText(dispName, font, 10);
+        float lblW = ppRectWidth(nameMeasure.getLocalBounds()) + 8.f;
+        drawUiRoundedRect(window, p.x - lblW * 0.5f, p.y + 9.f, lblW, 14.f, 5.f,
+                          sf::Color(12, 21, 33, 220));
 
         drawCentered(window, font, dispName, p.x, p.y + 15.f, 10,
                      isSelected || isHovered ? sf::Color(240, 246, 255) : sf::Color(188, 200, 222));
@@ -964,21 +1032,21 @@ static void drawMap(sf::RenderWindow& window, const sf::Font& font, const AppSta
     }
 
     // Top-left map banner (route info or quick tip)
-    sf::RectangleShape banner(sf::Vector2f(MAP_W - 16.f, 28.f));
-    banner.setPosition(18.f, 64.f);
-    banner.setFillColor(sf::Color(16, 20, 29, 220));
-    banner.setOutlineThickness(1.f);
-    banner.setOutlineColor((app.hasRoute || app.isDeparting) ? sf::Color(70, 160, 210) : sf::Color(50, 60, 80));
-    window.draw(banner);
+    drawUiRoundedRect(window, 18.f, 64.f, MAP_W - 16.f, 28.f, 8.f,
+                      sf::Color(13, 23, 36, 238),
+                      (app.hasRoute || app.isDeparting) ? sf::Color(68, 127, 165) : sf::Color(44, 61, 80), 1.f);
 
     if (app.hasRoute) {
         string info = "Case #" + intToText(app.route.caseId)
-                           + " | A" + intToText(app.route.ambulanceId)
-                           + " -> H" + intToText(app.route.hospitalId)
+                           + (app.routePreDispatch ? " | Recommended: " : " | Dispatched: ")
+                           + "A" + intToText(app.route.ambulanceId)
+                           + " -> Patient -> H" + intToText(app.route.hospitalId)
                            + " (d=" + intToText(app.route.ambulanceDistance)
-                           + " + " + intToText(app.route.hospitalDistance)
-                           + ") - Click 'Mark Delivered' to send ambulance";
-        drawText(window, font, info, 26.f, 69.f, 13, sf::Color(135, 225, 245));
+                           + " + " + intToText(app.route.hospitalDistance) + ")";
+        if (app.isDeparting) {
+            info += " | A" + intToText(app.departRoute.ambulanceId) + ": " + anim.phaseLabel;
+        }
+        drawText(window, font, fitText(info, 140), 26.f, 69.f, 13, sf::Color(135, 225, 245));
         hideRouteBtn.draw(window);
     } else if (app.isDeparting) {
         string info = "Case #" + intToText(app.departRoute.caseId)
@@ -995,10 +1063,8 @@ static void drawMap(sf::RenderWindow& window, const sf::Font& font, const AppSta
     }
 
     // Legend bar along bottom of map frame with actual symbol previews
-    sf::RectangleShape legendBg(sf::Vector2f(MAP_W - 2.f, LEGEND_H));
-    legendBg.setPosition(MAP_X + 1.f, LEGEND_Y);
-    legendBg.setFillColor(sf::Color(28, 33, 46));
-    window.draw(legendBg);
+    drawUiRoundedRect(window, MAP_X + 1.f, LEGEND_Y, MAP_W - 2.f, LEGEND_H, 8.f,
+                      sf::Color(19, 30, 43), sf::Color(39, 55, 74), 1.f);
 
     float lx = 22.f;
     const float ly = LEGEND_Y + 8.f;
@@ -1009,20 +1075,24 @@ static void drawMap(sf::RenderWindow& window, const sf::Font& font, const AppSta
     drawText(window, font, "Road", lx + 24.f, ly, 12, sf::Color(205, 214, 230));
     lx += 68.f;
 
+    bool recommendedLegend = app.hasRoute ? app.routePreDispatch : !app.isDeparting;
+
     // 2. Route to Patient line symbol
-    drawLine(window, sf::Vector2f(lx, midY), sf::Vector2f(lx + 18.f, midY), 5.f, sf::Color(255, 150, 40));
+    drawLine(window, sf::Vector2f(lx, midY), sf::Vector2f(lx + 18.f, midY), 5.f,
+             routePatientColor(recommendedLegend));
     drawText(window, font, "To Patient", lx + 24.f, ly, 12, sf::Color(205, 214, 230));
     lx += 98.f;
 
     // 3. Route to Hospital line symbol
-    drawLine(window, sf::Vector2f(lx, midY), sf::Vector2f(lx + 18.f, midY), 5.f, sf::Color(55, 210, 230));
+    drawLine(window, sf::Vector2f(lx, midY), sf::Vector2f(lx + 18.f, midY), 5.f,
+             routeHospitalColor(recommendedLegend));
     drawText(window, font, "To Hosp", lx + 24.f, ly, 12, sf::Color(205, 214, 230));
     lx += 86.f;
 
     // 4. Node circle symbol
     sf::CircleShape nodeSym(6.f);
-    nodeSym.setOrigin(6.f, 6.f);
-    nodeSym.setPosition(lx + 7.f, midY);
+    nodeSym.setOrigin(sf::Vector2f(6.f, 6.f));
+    nodeSym.setPosition(sf::Vector2f(lx + 7.f, midY));
     nodeSym.setFillColor(sf::Color(46, 86, 155));
     nodeSym.setOutlineThickness(1.5f);
     nodeSym.setOutlineColor(sf::Color(195, 210, 235));
@@ -1031,39 +1101,34 @@ static void drawMap(sf::RenderWindow& window, const sf::Font& font, const AppSta
     lx += 64.f;
 
     // 5. Patient static icon symbol
-    sf::CircleShape patSym(8.f);
-    patSym.setOrigin(8.f, 8.f);
-    patSym.setPosition(lx + 8.f, midY);
-    patSym.setFillColor(sf::Color(238, 198, 52));
-    patSym.setOutlineThickness(1.5f);
-    patSym.setOutlineColor(sf::Color(235, 82, 82));
-    window.draw(patSym);
-    sf::CircleShape patHead(2.3f);
-    patHead.setOrigin(2.3f, 2.3f);
-    patHead.setPosition(lx + 8.f, midY - 2.5f);
-    patHead.setFillColor(sf::Color(22, 26, 36));
-    window.draw(patHead);
-    sf::RectangleShape patBody(sf::Vector2f(7.f, 4.f));
-    patBody.setOrigin(3.5f, 0.f);
-    patBody.setPosition(lx + 8.f, midY + 0.5f);
-    patBody.setFillColor(sf::Color(22, 26, 36));
-    window.draw(patBody);
-    drawText(window, font, "Patient (Static)", lx + 22.f, ly, 12, sf::Color(205, 214, 230));
-    lx += 120.f;
+    const sf::Color patientSeverities[3] = {
+        sf::Color(238, 198, 52), sf::Color(240, 150, 55), sf::Color(235, 82, 82)
+    };
+    for (int i = 0; i < 3; i++) {
+        sf::CircleShape patientSym(6.f);
+        patientSym.setOrigin(sf::Vector2f(6.f, 6.f));
+        patientSym.setPosition(sf::Vector2f(lx + 7.f + 15.f * i, midY));
+        patientSym.setFillColor(patientSeverities[i]);
+        patientSym.setOutlineThickness(1.f);
+        patientSym.setOutlineColor(sf::Color::White);
+        window.draw(patientSym);
+    }
+    drawText(window, font, "Patient Sev.", lx + 54.f, ly, 12, sf::Color(205, 214, 230));
+    lx += 130.f;
 
     // 6. Hospital static icon symbol
     sf::RectangleShape hospSym(sf::Vector2f(16.f, 13.f));
-    hospSym.setPosition(lx, midY - 6.5f);
+    hospSym.setPosition(sf::Vector2f(lx, midY - 6.5f));
     hospSym.setFillColor(sf::Color(192, 46, 58));
     hospSym.setOutlineThickness(1.f);
     hospSym.setOutlineColor(sf::Color::White);
     window.draw(hospSym);
     sf::RectangleShape hCrossH(sf::Vector2f(8.f, 2.4f));
-    hCrossH.setPosition(lx + 4.f, midY - 1.2f);
+    hCrossH.setPosition(sf::Vector2f(lx + 4.f, midY - 1.2f));
     hCrossH.setFillColor(sf::Color::White);
     window.draw(hCrossH);
     sf::RectangleShape hCrossV(sf::Vector2f(2.4f, 8.f));
-    hCrossV.setPosition(lx + 6.8f, midY - 4.f);
+    hCrossV.setPosition(sf::Vector2f(lx + 6.8f, midY - 4.f));
     hCrossV.setFillColor(sf::Color::White);
     window.draw(hCrossV);
     drawText(window, font, "Hospital (Static)", lx + 22.f, ly, 12, sf::Color(205, 214, 230));
@@ -1071,17 +1136,17 @@ static void drawMap(sf::RenderWindow& window, const sf::Font& font, const AppSta
 
     // 7. Free Ambulance icon symbol
     sf::RectangleShape ambFreeBox(sf::Vector2f(16.f, 11.f));
-    ambFreeBox.setPosition(lx, midY - 6.f);
+    ambFreeBox.setPosition(sf::Vector2f(lx, midY - 6.f));
     ambFreeBox.setFillColor(sf::Color(242, 246, 252));
     ambFreeBox.setOutlineThickness(1.f);
     ambFreeBox.setOutlineColor(sf::Color(40, 165, 92));
     window.draw(ambFreeBox);
     sf::RectangleShape aCrossH(sf::Vector2f(6.f, 2.f));
-    aCrossH.setPosition(lx + 5.f, midY - 1.5f);
+    aCrossH.setPosition(sf::Vector2f(lx + 5.f, midY - 1.5f));
     aCrossH.setFillColor(sf::Color(40, 165, 92));
     window.draw(aCrossH);
     sf::RectangleShape aCrossV(sf::Vector2f(2.f, 6.f));
-    aCrossV.setPosition(lx + 7.f, midY - 3.5f);
+    aCrossV.setPosition(sf::Vector2f(lx + 7.f, midY - 3.5f));
     aCrossV.setFillColor(sf::Color(40, 165, 92));
     window.draw(aCrossV);
     drawText(window, font, "Amb (Free)", lx + 22.f, ly, 12, sf::Color(205, 214, 230));
@@ -1089,24 +1154,24 @@ static void drawMap(sf::RenderWindow& window, const sf::Font& font, const AppSta
 
     // 8. Moving Ambulance icon symbol
     sf::CircleShape ambGlow(9.f);
-    ambGlow.setOrigin(9.f, 9.f);
-    ambGlow.setPosition(lx + 8.f, midY);
+    ambGlow.setOrigin(sf::Vector2f(9.f, 9.f));
+    ambGlow.setPosition(sf::Vector2f(lx + 8.f, midY));
     ambGlow.setFillColor(sf::Color(55, 210, 230, 55));
     ambGlow.setOutlineThickness(1.f);
     ambGlow.setOutlineColor(sf::Color(110, 235, 255, 190));
     window.draw(ambGlow);
     sf::RectangleShape ambMovBox(sf::Vector2f(14.f, 10.f));
-    ambMovBox.setPosition(lx + 1.f, midY - 5.f);
+    ambMovBox.setPosition(sf::Vector2f(lx + 1.f, midY - 5.f));
     ambMovBox.setFillColor(sf::Color(242, 246, 252));
     ambMovBox.setOutlineThickness(1.f);
     ambMovBox.setOutlineColor(sf::Color(230, 62, 68));
     window.draw(ambMovBox);
     sf::RectangleShape mCrossH(sf::Vector2f(6.f, 2.f));
-    mCrossH.setPosition(lx + 5.f, midY - 1.f);
+    mCrossH.setPosition(sf::Vector2f(lx + 5.f, midY - 1.f));
     mCrossH.setFillColor(sf::Color(230, 62, 68));
     window.draw(mCrossH);
     sf::RectangleShape mCrossV(sf::Vector2f(2.f, 6.f));
-    mCrossV.setPosition(lx + 7.f, midY - 3.f);
+    mCrossV.setPosition(sf::Vector2f(lx + 7.f, midY - 3.f));
     mCrossV.setFillColor(sf::Color(230, 62, 68));
     window.draw(mCrossV);
     drawText(window, font, "Amb (Moving)", lx + 22.f, ly, 12, sf::Color(205, 214, 230));
@@ -1161,8 +1226,8 @@ static void drawMapTooltip(sf::RenderWindow& window, const sf::Font& font, const
 
     float maxW = 0.f;
     for (int i = 0; i < count; i++) {
-        sf::Text measure(lines[i], font, 12);
-        float w = measure.getLocalBounds().width;
+        sf::Text measure = ppMakeText(lines[i], font, 12);
+        float w = ppRectWidth(measure.getLocalBounds());
         if (w > maxW) maxW = w;
     }
     float boxW = maxW + 18.f;
@@ -1174,12 +1239,8 @@ static void drawMapTooltip(sf::RenderWindow& window, const sf::Font& font, const
     if (tx < 12.f) tx = 12.f;
     if (ty < 60.f) ty = 60.f;
 
-    sf::RectangleShape tip(sf::Vector2f(boxW, boxH));
-    tip.setPosition(tx, ty);
-    tip.setFillColor(sf::Color(15, 18, 26, 240));
-    tip.setOutlineThickness(1.f);
-    tip.setOutlineColor(sf::Color(110, 155, 225));
-    window.draw(tip);
+    drawUiRoundedRect(window, tx, ty, boxW, boxH, 9.f,
+                      sf::Color(15, 25, 38, 246), sf::Color(67, 103, 145), 1.f);
 
     for (int i = 0; i < count; i++) {
         drawText(window, font, lines[i], tx + 9.f, ty + 6.f + i * 17.f, 12,
@@ -1252,21 +1313,15 @@ static void drawWaitingPanel(sf::RenderWindow& window, const sf::Font& font, App
             bool isSelected = (e->id == app.selectedCaseId);
             bool isHovered = pointInRect(mx, my, rx, ry, rw, rh);
 
-            sf::RectangleShape rowBg(sf::Vector2f(rw, rh));
-            rowBg.setPosition(rx, ry);
-            rowBg.setFillColor(isSelected ? sf::Color(46, 78, 128)
-                                          : (isHovered ? sf::Color(38, 46, 64) : sf::Color(30, 36, 50)));
-            rowBg.setOutlineThickness(isSelected ? 1.5f : 0.f);
-            rowBg.setOutlineColor(sf::Color(110, 180, 255));
-            window.draw(rowBg);
+            drawInteractiveRow(window, rx, ry, rw, rh, isSelected, isHovered, severityColor(e->severity));
 
-            drawText(window, font, intToText(idx + 1) + ".", rx + 6.f, ry + 4.f, 13, sf::Color(150, 165, 190));
-            drawText(window, font, "#" + intToText(e->id), rx + 30.f, ry + 4.f, 13, sf::Color::White);
-            drawPill(window, font, "S" + intToText(e->severity), rx + 82.f, ry + 3.f, 26.f, 18.f,
-                     severityColor(e->severity), sf::Color(18, 22, 30));
-            drawText(window, font, fitText(e->patientName, 12), rx + 116.f, ry + 4.f, 13, sf::Color(235, 240, 250));
+            drawText(window, font, intToText(idx + 1) + ".", rx + 8.f, ry + 4.f, 12, UI_MUTED);
+            drawText(window, font, "#" + intToText(e->id), rx + 30.f, ry + 4.f, 13, UI_TEXT);
+            drawPill(window, font, "S" + intToText(e->severity), rx + 82.f, ry + 3.f, 28.f, 18.f,
+                     severityColor(e->severity), sf::Color(18, 25, 34));
+            drawText(window, font, fitText(e->patientName, 12), rx + 117.f, ry + 4.f, 13, UI_TEXT);
             drawText(window, font, "@ " + fitText(nodeLabel(*app.sys, e->location), 18),
-                     rx + 228.f, ry + 4.f, 13, sf::Color(175, 190, 215));
+                     rx + 230.f, ry + 4.f, 12, UI_MUTED);
 
             RowHit& hit = app.waitingHits[app.waitingHitCount++];
             hit.id = e->id;
@@ -1302,6 +1357,7 @@ static void drawInProgressPanel(sf::RenderWindow& window, const sf::Font& font, 
     }
 
     app.progressHitCount = 0;
+    app.deliverHitCount = 0;
     if (ids.isEmpty()) {
         drawText(window, font, "No cases currently dispatched or delivered.", x + 12.f, y + 40.f, 14,
                  sf::Color(150, 162, 185));
@@ -1328,21 +1384,31 @@ static void drawInProgressPanel(sf::RenderWindow& window, const sf::Font& font, 
             bool isSelected = (e->id == app.selectedCaseId);
             bool isHovered = pointInRect(mx, my, rx, ry, rw, rh);
 
-            sf::RectangleShape rowBg(sf::Vector2f(rw, rh));
-            rowBg.setPosition(rx, ry);
-            rowBg.setFillColor(isSelected ? sf::Color(46, 78, 128)
-                                          : (isHovered ? sf::Color(38, 46, 64) : sf::Color(30, 36, 50)));
-            rowBg.setOutlineThickness(isSelected ? 1.5f : 0.f);
-            rowBg.setOutlineColor(sf::Color(110, 180, 255));
-            window.draw(rowBg);
-
             bool disp = (e->status == DISPATCHED);
-            drawText(window, font, "#" + intToText(e->id), rx + 8.f, ry + 4.f, 13, sf::Color::White);
-            drawText(window, font, fitText(e->patientName, 12), rx + 62.f, ry + 4.f, 13, sf::Color(235, 240, 250));
-            drawPill(window, font, disp ? "Dispatched" : "Delivered", rx + 178.f, ry + 3.f, 84.f, 18.f,
-                     disp ? sf::Color(210, 122, 34) : sf::Color(42, 158, 180), sf::Color::White);
+            drawInteractiveRow(window, rx, ry, rw, rh, isSelected, isHovered,
+                               disp ? sf::Color(218, 145, 66) : sf::Color(72, 177, 159));
+            drawText(window, font, "#" + intToText(e->id), rx + 8.f, ry + 4.f, 13, UI_TEXT);
+            drawText(window, font, fitText(e->patientName, 12), rx + 48.f, ry + 4.f, 13, UI_TEXT);
+            drawPill(window, font, disp ? "Dispatched" : "Delivered", rx + 120.f, ry + 3.f, 82.f, 18.f,
+                     disp ? sf::Color(137, 91, 42) : sf::Color(42, 112, 105), sf::Color(245, 248, 252));
             drawText(window, font, "A" + intToText(e->ambulanceId) + " -> H" + intToText(e->hospitalId),
-                     rx + 274.f, ry + 4.f, 13, sf::Color(185, 200, 222));
+                     rx + 208.f, ry + 4.f, 12, UI_MUTED);
+
+            if (disp) {
+                const float buttonW = 104.f;
+                const float buttonH = 20.f;
+                const float buttonX = rx + rw - buttonW - 2.f;
+                const float buttonY = ry + 2.f;
+                bool buttonHovered = pointInRect(mx, my, buttonX, buttonY, buttonW, buttonH);
+                drawInlineAction(window, font, "Mark Delivered", buttonX, buttonY, buttonW, buttonH, buttonHovered);
+
+                RowHit& deliverHit = app.deliverHits[app.deliverHitCount++];
+                deliverHit.id = e->id;
+                deliverHit.x = buttonX;
+                deliverHit.y = buttonY;
+                deliverHit.w = buttonW;
+                deliverHit.h = buttonH;
+            }
 
             RowHit& hit = app.progressHits[app.progressHitCount++];
             hit.id = e->id;
@@ -1427,18 +1493,15 @@ static void drawResourcePanels(sf::RenderWindow& window, const sf::Font& font, A
             float rw = aw - 12.f;
             float rh = 20.f;
             bool isHovered = pointInRect(mx, my, rx, ry, rw, rh);
-            if (isHovered) {
-                sf::RectangleShape hoverBg(sf::Vector2f(rw, rh));
-                hoverBg.setPosition(rx, ry);
-                hoverBg.setFillColor(sf::Color(38, 46, 64));
-                window.draw(hoverBg);
-            }
+            drawInteractiveRow(window, rx, ry, rw, rh, false, isHovered,
+                               a->isFree ? sf::Color(72, 179, 132) : sf::Color(211, 145, 66));
             drawPill(window, font, "A" + intToText(a->id), rx + 2.f, ry + 2.f, 28.f, 16.f,
-                     a->isFree ? sf::Color(40, 152, 84) : sf::Color(210, 122, 34), sf::Color::White);
-            drawText(window, font, fitText(nodeLabel(*app.sys, a->location), 14),
-                     rx + 34.f, ry + 2.f, 11, sf::Color(220, 226, 238));
+                     a->isFree ? sf::Color(37, 104, 79) : sf::Color(124, 84, 40), UI_TEXT);
+            drawText(window, font,
+                     ppFitTextToWidth(nodeLabel(*app.sys, a->location), font, 11, rw - 78.f),
+                     rx + 34.f, ry + 2.f, 11, UI_TEXT);
             drawText(window, font, a->isFree ? "Free" : "Busy",
-                     rx + rw - 34.f, ry + 2.f, 11, a->isFree ? sf::Color(110, 225, 145) : sf::Color(245, 170, 75));
+                     rx + rw - 34.f, ry + 2.f, 11, a->isFree ? sf::Color(122, 207, 165) : sf::Color(220, 172, 103));
 
             RowHit& hit = app.ambulanceHits[app.ambulanceHitCount++];
             hit.id = a->location;
@@ -1485,18 +1548,16 @@ static void drawResourcePanels(sf::RenderWindow& window, const sf::Font& font, A
             float rw = hw - 12.f;
             float rh = 20.f;
             bool isHovered = pointInRect(mx, my, rx, ry, rw, rh);
-            if (isHovered) {
-                sf::RectangleShape hoverBg(sf::Vector2f(rw, rh));
-                hoverBg.setPosition(rx, ry);
-                hoverBg.setFillColor(sf::Color(38, 46, 64));
-                window.draw(hoverBg);
-            }
+            drawInteractiveRow(window, rx, ry, rw, rh, false, isHovered,
+                               h->hasFreeBed() ? sf::Color(191, 83, 91) : sf::Color(116, 68, 74));
             drawPill(window, font, "H" + intToText(h->id), rx + 2.f, ry + 2.f, 26.f, 16.f,
-                     h->hasFreeBed() ? sf::Color(195, 52, 62) : sf::Color(105, 42, 48), sf::Color::White);
-            drawText(window, font, fitText(hospitalFullName(h->id), 22),
-                     rx + 32.f, ry + 2.f, 11, sf::Color(220, 226, 238));
+                     h->hasFreeBed() ? sf::Color(133, 58, 65) : sf::Color(82, 45, 50), UI_TEXT);
+            drawText(window, font,
+                     ppFitTextToWidth(hospitalFullName(h->id), font, 11, rw - 78.f),
+                     rx + 32.f, ry + 2.f, 11, UI_TEXT);
             drawText(window, font, intToText(h->availableBeds) + "/" + intToText(h->totalBeds),
-                     rx + rw - 34.f, ry + 2.f, 11, h->hasFreeBed() ? sf::Color(235, 240, 248) : sf::Color(245, 115, 115));
+                     rx + rw - 34.f, ry + 2.f, 11,
+                     h->hasFreeBed() ? UI_MUTED : sf::Color(220, 137, 141));
 
             RowHit& hit = app.hospitalHits[app.hospitalHitCount++];
             hit.id = h->location;
@@ -1518,7 +1579,7 @@ enum DialogKind {
     DIALOG_EDIT,
     DIALOG_INFO,
     DIALOG_HISTORY,
-    DIALOG_LOAD,
+    DIALOG_RECORDS,
     DIALOG_EXIT_CONFIRM
 };
 
@@ -1541,6 +1602,7 @@ struct Dialog {
     Button actionA;
     Button actionB;
     Button cancelButton;
+    Button clearSearchButton;
     bool hasA;
     bool hasB;
     int editCaseId;
@@ -1583,9 +1645,15 @@ static void startDialog(Dialog& d, DialogKind kind, const string& title) {
     d.lineCount = 0;
     d.error = "";
     d.editCaseId = NO_ID;
-    d.w = (kind == DIALOG_HISTORY) ? 660.f : 560.f;
+    d.w = (kind == DIALOG_HISTORY) ? 660.f : (kind == DIALOG_RECORDS ? 1040.f : 560.f);
+    if (kind == DIALOG_RECORDS && d.w > WINDOW_W - 40.f) {
+        d.w = WINDOW_W - 40.f;
+    }
     d.x = (WINDOW_W - d.w) / 2.f;
-    d.y = (kind == DIALOG_HISTORY) ? 115.f : 155.f;
+    d.h = (kind == DIALOG_RECORDS && WINDOW_H > 740.f) ? 700.f
+          : (kind == DIALOG_RECORDS ? WINDOW_H - 40.f : 220.f);
+    d.y = (kind == DIALOG_HISTORY) ? 115.f
+          : (kind == DIALOG_RECORDS ? (WINDOW_H - d.h) / 2.f : 155.f);
     for (int i = 0; i < MAX_FIELDS; i++) {
         d.fields[i].clear();
         d.fieldHints[i] = "";
@@ -1614,6 +1682,22 @@ static void addLine(Dialog& d, const string& text) {
 
 static void finishDialog(Dialog& d, const sf::Font& font, const string& labelA, ButtonStyle styleA,
                          const string& labelB, ButtonStyle styleB, const string& cancelLabel) {
+    if (d.kind == DIALOG_RECORDS) {
+        d.fields[0].setup(font, d.x + 112.f, d.y + 52.f, d.w - 238.f, 34.f, 48,
+                          "Search by case ID or patient name");
+        d.fields[0].setFocused(false);
+        d.clearSearchButton.setup("Clear", font, d.x + d.w - 108.f, d.y + 52.f,
+                                  88.f, 34.f, BTN_NEUTRAL, 13);
+        d.hasA = true;
+        d.hasB = true;
+        float buttonY = d.y + d.h - 48.f;
+        d.actionA.setup(labelA, font, d.x + 20.f, buttonY, 96.f, 34.f, styleA, 13);
+        d.actionB.setup(labelB, font, d.x + 126.f, buttonY, 96.f, 34.f, styleB, 13);
+        d.cancelButton.setup(cancelLabel, font, d.x + d.w - 124.f, buttonY,
+                             104.f, 34.f, BTN_NEUTRAL, 13);
+        return;
+    }
+
     float cursor;
     if (d.isCaseForm()) {
         int rowOffset = (d.kind == DIALOG_ADD) ? 1 : 0; // Add shows read-only Auto Case ID on row 0
@@ -1666,6 +1750,9 @@ static void fillDetails(Dialog& d, const System& sys, const Emergency& e) {
     addLine(d, "Ambulance:      " + (e.ambulanceId == NO_ID ? string("none") : "A" + intToText(e.ambulanceId)));
     addLine(d, "Hospital:       " + (e.hospitalId == NO_ID ? string("none")
                                        : "H" + intToText(e.hospitalId) + " - " + hospitalFullName(e.hospitalId)));
+    if (e.deliveredAt > 0) {
+        addLine(d, "Hospital arrival: " + timestampToText(e.deliveredAt));
+    }
     addLine(d, "Status history:");
     for (ListNode<StatusEntry>* entry = e.history.getHead(); entry != nullptr; entry = entry->next) {
         addLine(d, "   - " + statusToString(entry->data.status) + "  (event #" + intToText(entry->data.eventNumber) + ")");
@@ -1694,25 +1781,134 @@ static void openHistoryDialog(Dialog& d, AppState& app, const sf::Font& font) {
     d.actionB.setEnabled(app.historyPage + 1 < totalPages);
 }
 
+static char normalizeRecordSearchChar(char value) {
+    if (value == '_') {
+        return ' ';
+    }
+    if (value >= 'A' && value <= 'Z') {
+        return static_cast<char>(value - 'A' + 'a');
+    }
+    return value;
+}
+
+static bool recordTextContains(const string& text, const string& query) {
+    if (query.empty()) {
+        return true;
+    }
+    if (query.size() > text.size()) {
+        return false;
+    }
+    for (size_t start = 0; start + query.size() <= text.size(); start++) {
+        bool matches = true;
+        for (size_t i = 0; i < query.size(); i++) {
+            if (normalizeRecordSearchChar(text[start + i]) != normalizeRecordSearchChar(query[i])) {
+                matches = false;
+                break;
+            }
+        }
+        if (matches) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool recordMatchesSearch(const Emergency& emergency, const string& rawQuery) {
+    string query = trimText(rawQuery);
+    if (!query.empty() && query[0] == '#') {
+        query.erase(0, 1);
+    }
+    if (query.empty()) {
+        return true;
+    }
+    int queryId = 0;
+    if (parseWholeNumber(query, queryId)) {
+        return emergency.id == queryId;
+    }
+    return recordTextContains(emergency.patientName, query);
+}
+
+static void appendRecordsForHospital(const System& sys, const LinkedList<int>& activeIds,
+                                     const LinkedList<int>& dischargedIds, int hospitalId,
+                                     const string& query, LinkedList<int>& recordIds) {
+    for (ListNode<int>* cur = activeIds.getHead(); cur != nullptr; cur = cur->next) {
+        const Emergency* emergency = sys.findEmergency(cur->data);
+        if (emergency != nullptr && emergency->hospitalId == hospitalId
+            && recordMatchesSearch(*emergency, query)) {
+            recordIds.insertAtTail(emergency->id);
+        }
+    }
+
+    for (ListNode<int>* cur = dischargedIds.getHead(); cur != nullptr; cur = cur->next) {
+        const Emergency* emergency = sys.findEmergency(cur->data);
+        if (emergency != nullptr && emergency->hospitalId == hospitalId
+            && recordMatchesSearch(*emergency, query)) {
+            recordIds.insertAtTail(emergency->id);
+        }
+    }
+}
+
+static void collectPatientRecordIds(const System& sys, const string& query, LinkedList<int>& recordIds) {
+    recordIds.clear();
+    LinkedList<int> hospitalIds;
+    LinkedList<int> activeIds;
+    LinkedList<int> dischargedIds;
+    sys.getHospitalIds(hospitalIds);
+    sys.getActiveCaseIds(activeIds);
+    sys.getDischargedIds(dischargedIds);
+    for (ListNode<int>* cur = hospitalIds.getHead(); cur != nullptr; cur = cur->next) {
+        appendRecordsForHospital(sys, activeIds, dischargedIds, cur->data, query, recordIds);
+    }
+    appendRecordsForHospital(sys, activeIds, dischargedIds, NO_ID, query, recordIds);
+}
+
+static void openRecordsDialog(Dialog& d, AppState& app, const sf::Font& font) {
+    startDialog(d, DIALOG_RECORDS, "Patient Records");
+    app.recordsPage = 0;
+    addField(d, "Search", "", "Case ID or patient name");
+    finishDialog(d, font, "Previous", BTN_NEUTRAL, "Next", BTN_NEUTRAL, "Close");
+
+    LinkedList<int> recordIds;
+    collectPatientRecordIds(*app.sys, "", recordIds);
+    int totalPages = (recordIds.size() + RECORDS_PAGE_SIZE - 1) / RECORDS_PAGE_SIZE;
+    if (totalPages < 1) totalPages = 1;
+    d.actionA.setEnabled(false);
+    d.actionB.setEnabled(totalPages > 1);
+}
+
 static void drawDialog(sf::RenderWindow& window, const sf::Font& font, Dialog& d, AppState& app,
                        float mx, float my) {
+    LinkedList<int> recordIds;
+    if (d.kind == DIALOG_RECORDS) {
+        collectPatientRecordIds(*app.sys, d.fields[0].getText(), recordIds);
+        int totalPages = (recordIds.size() + RECORDS_PAGE_SIZE - 1) / RECORDS_PAGE_SIZE;
+        if (totalPages < 1) totalPages = 1;
+        if (app.recordsPage >= totalPages) app.recordsPage = totalPages - 1;
+        if (app.recordsPage < 0) app.recordsPage = 0;
+        d.title = "Patient Records - " + intToText(recordIds.size()) + " cases - Page "
+                  + intToText(app.recordsPage + 1) + "/" + intToText(totalPages);
+        d.actionA.setEnabled(app.recordsPage > 0);
+        d.actionB.setEnabled(app.recordsPage + 1 < totalPages);
+    }
+
     sf::RectangleShape shade(sf::Vector2f(WINDOW_W, WINDOW_H));
     shade.setFillColor(sf::Color(0, 0, 0, 165));
     window.draw(shade);
 
-    sf::RectangleShape box(sf::Vector2f(d.w, d.h));
-    box.setPosition(d.x, d.y);
-    box.setFillColor(sf::Color(30, 36, 50));
-    box.setOutlineThickness(2.f);
-    box.setOutlineColor(sf::Color(110, 150, 215));
-    window.draw(box);
+    drawUiRoundedRect(window, d.x, d.y + 3.f, d.w, d.h, 12.f, sf::Color(0, 0, 0, 100));
+    drawUiRoundedRect(window, d.x, d.y, d.w, d.h, 12.f,
+                      sf::Color(20, 31, 45), sf::Color(78, 112, 151), 1.5f);
+    drawUiRoundedRect(window, d.x + 1.f, d.y + 1.f, d.w - 2.f, 39.f, 10.f, sf::Color(29, 44, 62));
+    sf::RectangleShape titleLower(sf::Vector2f(d.w - 2.f, 17.f));
+    titleLower.setPosition(sf::Vector2f(d.x + 1.f, d.y + 22.f));
+    titleLower.setFillColor(sf::Color(29, 44, 62));
+    window.draw(titleLower);
+    sf::RectangleShape titleRule(sf::Vector2f(d.w - 2.f, 1.f));
+    titleRule.setPosition(sf::Vector2f(d.x + 1.f, d.y + 40.f));
+    titleRule.setFillColor(sf::Color(46, 65, 87));
+    window.draw(titleRule);
 
-    sf::RectangleShape titleBg(sf::Vector2f(d.w, 40.f));
-    titleBg.setPosition(d.x, d.y);
-    titleBg.setFillColor(sf::Color(38, 46, 64));
-    window.draw(titleBg);
-
-    drawText(window, font, d.title, d.x + 18.f, d.y + 9.f, 18, sf::Color(165, 205, 255));
+    drawText(window, font, d.title, d.x + 20.f, d.y + 9.f, 17, sf::Color(221, 234, 250));
 
     if (d.kind == DIALOG_HISTORY) {
         LinkedList<int> ids;
@@ -1741,10 +1937,7 @@ static void drawDialog(sf::RenderWindow& window, const sf::Font& font, Dialog& d
                     float rh = 23.f;
                     bool hovered = pointInRect(mx, my, rx, ry, rw, rh);
 
-                    sf::RectangleShape row(sf::Vector2f(rw, rh));
-                    row.setPosition(rx, ry);
-                    row.setFillColor(hovered ? sf::Color(48, 62, 88) : sf::Color(35, 42, 58));
-                    window.draw(row);
+                    drawInteractiveRow(window, rx, ry, rw, rh, false, hovered, severityColor(e->severity));
 
                     drawText(window, font, "#" + intToText(e->id), rx + 8.f, ry + 3.f, 13, sf::Color::White);
                     drawText(window, font, fitText(e->patientName, 14), rx + 70.f, ry + 3.f, 13,
@@ -1769,6 +1962,103 @@ static void drawDialog(sf::RenderWindow& window, const sf::Font& font, Dialog& d
                 shown++;
             }
         }
+    } else if (d.kind == DIALOG_RECORDS) {
+        app.recordsHitCount = 0;
+        app.recordsDischargeHitCount = 0;
+        drawText(window, font, "Search by case ID or patient name", d.x + 20.f, d.y + 61.f, 12, UI_MUTED);
+        d.fields[0].draw(window);
+        d.clearSearchButton.draw(window);
+        drawText(window, font, "Grouped by hospital. Click a row for full details; delivered patients can be discharged here.",
+                 d.x + 20.f, d.y + 94.f, 12, UI_MUTED);
+
+        const float rowX = d.x + 18.f;
+        const float rowW = d.w - 36.f;
+        const float headerY = d.y + 115.f;
+        const float rowStartY = headerY + 27.f;
+        const float rowStep = 29.f;
+        drawUiRoundedRect(window, rowX, headerY, rowW, 23.f, 6.f,
+                          sf::Color(27, 42, 59), sf::Color(42, 60, 80), 1.f);
+        drawText(window, font, "CASE", rowX + 10.f, headerY + 5.f, 10, UI_MUTED);
+        drawText(window, font, "PATIENT", rowX + 78.f, headerY + 5.f, 10, UI_MUTED);
+        drawText(window, font, "EMERGENCY", rowX + 265.f, headerY + 5.f, 10, UI_MUTED);
+        drawText(window, font, "HOSPITAL", rowX + 445.f, headerY + 5.f, 10, UI_MUTED);
+        drawText(window, font, "STATUS", rowX + 690.f, headerY + 5.f, 10, UI_MUTED);
+        drawText(window, font, "SEV", rowX + 805.f, headerY + 5.f, 10, UI_MUTED);
+
+        int startIndex = app.recordsPage * RECORDS_PAGE_SIZE;
+        int rowIndex = 0;
+        int shown = 0;
+        for (ListNode<int>* cur = recordIds.getHead(); cur != nullptr; cur = cur->next, rowIndex++) {
+            if (rowIndex < startIndex) {
+                continue;
+            }
+            if (shown >= RECORDS_PAGE_SIZE) {
+                break;
+            }
+            const Emergency* emergency = app.sys->findEmergency(cur->data);
+            if (emergency == nullptr) {
+                continue;
+            }
+
+            float rowY = rowStartY + shown * rowStep;
+            float rowH = 26.f;
+            bool hovered = pointInRect(mx, my, rowX, rowY, rowW, rowH);
+            drawInteractiveRow(window, rowX, rowY, rowW, rowH, false, hovered,
+                               severityColor(emergency->severity));
+            drawText(window, font, "#" + intToText(emergency->id), rowX + 10.f, rowY + 5.f, 12, UI_TEXT);
+            drawText(window, font, fitText(prettyName(emergency->patientName), 22),
+                     rowX + 78.f, rowY + 5.f, 12, UI_TEXT);
+            drawText(window, font, fitText(prettyName(emergency->emergencyType), 20),
+                     rowX + 265.f, rowY + 5.f, 12, UI_MUTED);
+            string hospitalName = emergency->hospitalId == NO_ID
+                                  ? "Awaiting assignment"
+                                  : ("H" + intToText(emergency->hospitalId) + " "
+                                     + hospitalFullName(emergency->hospitalId));
+            drawText(window, font, fitText(hospitalName, 28), rowX + 445.f, rowY + 5.f, 11, UI_TEXT);
+
+            sf::Color statusFill = emergency->status == WAITING ? sf::Color(78, 82, 55)
+                                   : (emergency->status == DISPATCHED ? sf::Color(105, 75, 43)
+                                      : (emergency->status == DELIVERED ? sf::Color(41, 96, 87)
+                                         : sf::Color(48, 80, 68)));
+            sf::Color statusText = emergency->status == WAITING ? sf::Color(211, 207, 142)
+                                   : (emergency->status == DISPATCHED ? sf::Color(232, 183, 113)
+                                      : (emergency->status == DELIVERED ? sf::Color(138, 206, 186)
+                                         : sf::Color(151, 204, 169)));
+            drawPill(window, font, statusToString(emergency->status), rowX + 690.f,
+                     rowY + 4.f, 91.f, 18.f, statusFill, statusText);
+            drawPill(window, font, "S" + intToText(emergency->severity), rowX + 805.f,
+                     rowY + 4.f, 30.f, 18.f, severityColor(emergency->severity), sf::Color(19, 28, 38));
+
+            RowHit& rowHit = app.recordsHits[app.recordsHitCount++];
+            rowHit.id = emergency->id;
+            rowHit.x = rowX;
+            rowHit.y = rowY;
+            rowHit.w = rowW;
+            rowHit.h = rowH;
+
+            if (emergency->status == DELIVERED) {
+                const float actionW = 82.f;
+                float actionX = rowX + rowW - actionW - 8.f;
+                float actionY = rowY + 3.f;
+                bool actionHovered = pointInRect(mx, my, actionX, actionY, actionW, 20.f);
+                drawInlineAction(window, font, "Discharge", actionX, actionY,
+                                 actionW, 20.f, actionHovered);
+                RowHit& actionHit = app.recordsDischargeHits[app.recordsDischargeHitCount++];
+                actionHit.id = emergency->id;
+                actionHit.x = actionX;
+                actionHit.y = actionY;
+                actionHit.w = actionW;
+                actionHit.h = 20.f;
+            }
+            shown++;
+        }
+
+        if (recordIds.isEmpty()) {
+            drawText(window, font, "No patient records match this search.",
+                     rowX + 12.f, rowStartY + 9.f, 14, UI_MUTED);
+        }
+        drawText(window, font, "Records remain listed after discharge; arrival time and status history are available in details.",
+                 d.x + 20.f, d.y + d.h - 78.f, 11, UI_MUTED);
     } else if (d.isCaseForm()) {
         int row = 0;
         float inputX = d.x + 205.f;
@@ -1777,13 +2067,10 @@ static void drawDialog(sf::RenderWindow& window, const sf::Font& font, Dialog& d
         if (d.kind == DIALOG_ADD) {
             float ry = d.y + 54.f + row * 44.f;
             drawText(window, font, "Case ID", d.x + 20.f, ry + 6.f, 14, sf::Color(215, 222, 235));
-            sf::RectangleShape idBox(sf::Vector2f(inputW, 32.f));
-            idBox.setPosition(inputX, ry);
-            idBox.setFillColor(sf::Color(24, 30, 42));
-            idBox.setOutlineThickness(1.f);
-            idBox.setOutlineColor(sf::Color(68, 82, 108));
-            window.draw(idBox);
-            drawText(window, font, d.autoCaseIdText, inputX + 10.f, ry + 6.f, 14, sf::Color(145, 215, 250));
+            drawUiRoundedRect(window, inputX, ry, inputW, 32.f, 8.f,
+                              sf::Color(15, 25, 38), sf::Color(58, 76, 98), 1.f);
+            drawText(window, font, d.autoCaseIdText, inputX + 10.f, ry + 6.f, 14,
+                     sf::Color(148, 193, 231));
             row++;
         }
 
@@ -1854,7 +2141,15 @@ static bool submitDialog(Dialog& d, int which, AppState& app, const sf::Font& fo
         }
         app.dirty = true;
         selectCase(app, caseIdBox, assignedId);
-        setStatus(app, STATUS_OK, message);
+        if (app.hasRoute) {
+            setStatus(app, STATUS_OK, message + " Showing recommended route for priority case #"
+                      + intToText(app.route.caseId) + ".");
+        } else {
+            string routeMessage;
+            DispatchInfo unavailable;
+            app.sys->getRecommendedDispatch(unavailable, routeMessage);
+            setStatus(app, STATUS_WARN, message + " Route unavailable: " + routeMessage);
+        }
         return true;
     }
 
@@ -1875,8 +2170,22 @@ static bool submitDialog(Dialog& d, int which, AppState& app, const sf::Font& fo
             return false;
         }
         app.dirty = true;
+        syncRouteForSelectedCase(app);
         setStatus(app, STATUS_OK, message);
         return true;
+    }
+
+    if (d.kind == DIALOG_RECORDS) {
+        LinkedList<int> recordIds;
+        collectPatientRecordIds(*app.sys, d.fields[0].getText(), recordIds);
+        int totalPages = (recordIds.size() + RECORDS_PAGE_SIZE - 1) / RECORDS_PAGE_SIZE;
+        if (totalPages < 1) totalPages = 1;
+        if (which == 0 && app.recordsPage > 0) {
+            app.recordsPage--;
+        } else if (which == 1 && app.recordsPage + 1 < totalPages) {
+            app.recordsPage++;
+        }
+        return false;
     }
 
     if (d.kind == DIALOG_HISTORY) {
@@ -1887,32 +2196,6 @@ static bool submitDialog(Dialog& d, int which, AppState& app, const sf::Font& fo
         }
         openHistoryDialog(d, app, font);
         return false; // keep history dialog open on page change
-    }
-
-    if (d.kind == DIALOG_LOAD) {
-        if (!ifstream((app.folder + "/cases.txt").c_str()).good()) {
-            setStatus(app, STATUS_WARN, "No saved session found yet. Click Save first.");
-            return true;
-        }
-        System* fresh = loadSystem(app.folder, message);
-        if (fresh == nullptr) {
-            setStatus(app, STATUS_ERR, "Load failed: " + message + " Current data kept.");
-            return true;
-        }
-        delete app.sys;
-        app.sys = fresh;
-        app.hasRoute = false;
-        app.savedRoutes.clear();
-        app.isDeparting = false;
-        app.dirty = false;
-        app.selectedNode = -1;
-        app.waitingScroll = 0;
-        app.progressScroll = 0;
-        app.ambulanceScroll = 0;
-        app.hospitalScroll = 0;
-        selectCase(app, caseIdBox, NO_ID);
-        setStatus(app, STATUS_OK, message);
-        return true;
     }
 
     if (d.kind == DIALOG_EXIT_CONFIRM) {
@@ -1933,14 +2216,35 @@ static bool submitDialog(Dialog& d, int which, AppState& app, const sf::Font& fo
 
 static void handleDialogEvent(const sf::Event& event, Dialog& d, AppState& app, const sf::Font& font,
                               InputBox& caseIdBox) {
+#if SFML_VERSION_MAJOR >= 3
+    if (const auto* key = event.getIf<sf::Event::KeyPressed>()) {
+        if (key->code == PP_KEYBOARD_ESCAPE) {
+            if (d.isCaseForm() && d.locationDropdown.isOpen()) d.locationDropdown.close();
+            else d.kind = DIALOG_NONE;
+        } else if (key->code == PP_KEYBOARD_RETURN) {
+            if (d.isCaseForm() && d.locationDropdown.isOpen()) d.locationDropdown.close();
+            else if (!d.hasA) d.kind = DIALOG_NONE;
+            else if (!d.hasB) {
+                if (submitDialog(d, 0, app, font, caseIdBox)) d.kind = DIALOG_NONE;
+            }
+        } else if (key->code == PP_KEYBOARD_TAB && d.fieldCount > 0) {
+            int current = 0;
+            for (int i = 0; i < d.fieldCount; i++) if (d.fields[i].isFocused()) current = i;
+            int step = key->shift ? (d.fieldCount - 1) : 1;
+            int next = (current + step) % d.fieldCount;
+            for (int i = 0; i < d.fieldCount; i++) d.fields[i].setFocused(i == next);
+        }
+        return;
+    }
+#else
     if (event.type == sf::Event::KeyPressed) {
-        if (event.key.code == sf::Keyboard::Escape) {
+        if (event.key.code == PP_KEYBOARD_ESCAPE) {
             if (d.isCaseForm() && d.locationDropdown.isOpen()) {
                 d.locationDropdown.close();
             } else {
                 d.kind = DIALOG_NONE;
             }
-        } else if (event.key.code == sf::Keyboard::Return) {
+        } else if (event.key.code == PP_KEYBOARD_RETURN) {
             if (d.isCaseForm() && d.locationDropdown.isOpen()) {
                 d.locationDropdown.close();
             } else if (!d.hasA) {
@@ -1950,7 +2254,7 @@ static void handleDialogEvent(const sf::Event& event, Dialog& d, AppState& app, 
                     d.kind = DIALOG_NONE;
                 }
             }
-        } else if (event.key.code == sf::Keyboard::Tab && d.fieldCount > 0) {
+        } else if (event.key.code == PP_KEYBOARD_TAB && d.fieldCount > 0) {
             int current = 0;
             for (int i = 0; i < d.fieldCount; i++) {
                 if (d.fields[i].isFocused()) {
@@ -1965,6 +2269,7 @@ static void handleDialogEvent(const sf::Event& event, Dialog& d, AppState& app, 
         }
         return;
     }
+#endif
 
     if (d.isCaseForm() && d.locationDropdown.handleEvent(event)) {
         for (int i = 0; i < d.fieldCount; i++) {
@@ -1973,6 +2278,42 @@ static void handleDialogEvent(const sf::Event& event, Dialog& d, AppState& app, 
         return;
     }
 
+#if SFML_VERSION_MAJOR >= 3
+    if (const auto* wheel = event.getIf<sf::Event::MouseWheelScrolled>()) {
+        if (d.kind == DIALOG_RECORDS) {
+            LinkedList<int> recordIds;
+            collectPatientRecordIds(*app.sys, d.fields[0].getText(), recordIds);
+            int totalPages = (recordIds.size() + RECORDS_PAGE_SIZE - 1) / RECORDS_PAGE_SIZE;
+            if (totalPages < 1) totalPages = 1;
+            if (wheel->delta < 0 && app.recordsPage + 1 < totalPages) app.recordsPage++;
+            else if (wheel->delta > 0 && app.recordsPage > 0) app.recordsPage--;
+            return;
+        }
+        if (d.kind == DIALOG_HISTORY) {
+            if (wheel->delta < 0) {
+                if (d.actionB.isEnabled()) submitDialog(d, 1, app, font, caseIdBox);
+            } else if (wheel->delta > 0) {
+                if (d.actionA.isEnabled()) submitDialog(d, 0, app, font, caseIdBox);
+            }
+            return;
+        }
+    }
+#else
+    if (event.type == sf::Event::MouseWheelScrolled && d.kind == DIALOG_RECORDS) {
+        LinkedList<int> recordIds;
+        collectPatientRecordIds(*app.sys, d.fields[0].getText(), recordIds);
+        int totalPages = (recordIds.size() + RECORDS_PAGE_SIZE - 1) / RECORDS_PAGE_SIZE;
+        if (totalPages < 1) totalPages = 1;
+        if (event.mouseWheelScroll.delta < 0 && app.recordsPage + 1 < totalPages) {
+            app.recordsPage++;
+        } else if (event.mouseWheelScroll.delta > 0 && app.recordsPage > 0) {
+            app.recordsPage--;
+        }
+        return;
+    }
+#endif
+
+#if SFML_VERSION_MAJOR < 3
     if (event.type == sf::Event::MouseWheelScrolled && d.kind == DIALOG_HISTORY) {
         if (event.mouseWheelScroll.delta < 0) {
             if (d.actionB.isEnabled()) {
@@ -1985,14 +2326,26 @@ static void handleDialogEvent(const sf::Event& event, Dialog& d, AppState& app, 
         }
         return;
     }
+#endif
 
+    string previousRecordsSearch = d.kind == DIALOG_RECORDS ? d.fields[0].getText() : "";
     for (int i = 0; i < d.fieldCount; i++) {
         d.fields[i].handleEvent(event);
     }
+    if (d.kind == DIALOG_RECORDS && previousRecordsSearch != d.fields[0].getText()) {
+        app.recordsPage = 0;
+    }
 
-    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+#if SFML_VERSION_MAJOR >= 3
+    if (const auto* mouse = event.getIf<sf::Event::MouseButtonPressed>()) {
+        if (mouse->button != PP_MOUSE_LEFT) return;
+        float mx = static_cast<float>(mouse->position.x);
+        float my = static_cast<float>(mouse->position.y);
+#else
+    if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == PP_MOUSE_LEFT) {
         float mx = static_cast<float>(event.mouseButton.x);
         float my = static_cast<float>(event.mouseButton.y);
+#endif
         if (d.isCaseForm()) {
             if (d.sevLowBtn.contains(mx, my)) {
                 d.selectedSeverity = 1;
@@ -2010,6 +2363,11 @@ static void handleDialogEvent(const sf::Event& event, Dialog& d, AppState& app, 
                 return;
             }
         }
+        if (d.kind == DIALOG_RECORDS && d.clearSearchButton.contains(mx, my)) {
+            d.fields[0].clear();
+            app.recordsPage = 0;
+            return;
+        }
         if (d.cancelButton.contains(mx, my)) {
             d.kind = DIALOG_NONE;
             return;
@@ -2026,7 +2384,35 @@ static void handleDialogEvent(const sf::Event& event, Dialog& d, AppState& app, 
             }
             return;
         }
-        if (d.kind == DIALOG_HISTORY) {
+        if (d.kind == DIALOG_RECORDS) {
+            for (int i = 0; i < app.recordsDischargeHitCount; i++) {
+                const RowHit& hit = app.recordsDischargeHits[i];
+                if (pointInRect(mx, my, hit.x, hit.y, hit.w, hit.h)) {
+                    string message;
+                    if (app.sys->dischargePatient(hit.id, message)) {
+                        app.dirty = true;
+                        if (app.selectedCaseId == hit.id) {
+                            syncRouteForSelectedCase(app);
+                        }
+                        setStatus(app, STATUS_OK, message + " Record retained in Patient Records.");
+                    } else {
+                        setStatus(app, STATUS_ERR, message);
+                    }
+                    return;
+                }
+            }
+            for (int i = 0; i < app.recordsHitCount; i++) {
+                const RowHit& hit = app.recordsHits[i];
+                if (pointInRect(mx, my, hit.x, hit.y, hit.w, hit.h)) {
+                    const Emergency* emergency = app.sys->findEmergency(hit.id);
+                    if (emergency != nullptr) {
+                        selectCase(app, caseIdBox, emergency->id);
+                        openDetailsDialog(d, font, *app.sys, *emergency);
+                    }
+                    return;
+                }
+            }
+        } else if (d.kind == DIALOG_HISTORY) {
             for (int i = 0; i < app.historyHitCount; i++) {
                 const RowHit& hit = app.historyHits[i];
                 if (pointInRect(mx, my, hit.x, hit.y, hit.w, hit.h)) {
@@ -2121,9 +2507,11 @@ struct FrontButton {
     string text;
     bool primary;
     bool hovered;
+    bool pressed;
     bool enabled;
 
-    FrontButton() : x(0.f), y(0.f), w(0.f), h(0.f), primary(false), hovered(false), enabled(true) {}
+    FrontButton() : x(0.f), y(0.f), w(0.f), h(0.f), primary(false), hovered(false),
+                    pressed(false), enabled(true) {}
 
     void setup(const string& label, float bx, float by, float bw, float bh, bool isPrimary, bool isEnabled = true) {
         text = label;
@@ -2133,12 +2521,16 @@ struct FrontButton {
         h = bh;
         primary = isPrimary;
         hovered = false;
+        pressed = false;
         enabled = isEnabled;
     }
 
     void setEnabled(bool isEnabled) {
         enabled = isEnabled;
-        if (!enabled) hovered = false;
+        if (!enabled) {
+            hovered = false;
+            pressed = false;
+        }
     }
 
     void setPrimary(bool isPrimary) {
@@ -2153,71 +2545,27 @@ struct FrontButton {
 
     void updateHover(float mx, float my) {
         hovered = enabled && contains(mx, my);
+        pressed = hovered && sf::Mouse::isButtonPressed(PP_MOUSE_LEFT);
     }
 
     void draw(sf::RenderWindow& window, const sf::Font& font) const {
-        float radius = h * 0.5f;
-        sf::Color fill = !enabled
-                         ? sf::Color(26, 30, 40, 180)
-                         : (primary
-                            ? (hovered ? sf::Color(48, 194, 128) : sf::Color(34, 168, 108))
-                            : (hovered ? sf::Color(52, 68, 98, 240) : sf::Color(30, 40, 60, 220)));
-        sf::Color outline = !enabled
-                            ? sf::Color(60, 68, 86, 120)
-                            : (primary
-                               ? sf::Color(115, 230, 175, 190)
-                               : (hovered ? sf::Color(125, 165, 225, 190) : sf::Color(80, 100, 138, 140)));
-
-        // Soft drop shadow for primary CTA
-        if (primary && enabled) {
-            sf::RectangleShape shBody(sf::Vector2f(w - h, h));
-            shBody.setPosition(x + radius, y + 4.f);
-            shBody.setFillColor(sf::Color(0, 0, 0, 90));
-            window.draw(shBody);
-            sf::CircleShape shL(radius);
-            shL.setPosition(x, y + 4.f);
-            shL.setFillColor(sf::Color(0, 0, 0, 90));
-            window.draw(shL);
-            sf::CircleShape shR(radius);
-            shR.setPosition(x + w - h, y + 4.f);
-            shR.setFillColor(sf::Color(0, 0, 0, 90));
-            window.draw(shR);
+        sf::Color fill = !enabled ? sf::Color(30, 39, 51)
+                         : (primary ? (pressed ? sf::Color(35, 78, 131)
+                                               : (hovered ? sf::Color(62, 125, 194) : sf::Color(49, 101, 165)))
+                                    : (pressed ? sf::Color(29, 42, 59)
+                                               : (hovered ? sf::Color(50, 67, 87) : sf::Color(38, 52, 69))));
+        sf::Color outline = !enabled ? sf::Color(52, 65, 81)
+                             : (primary ? sf::Color(81, 137, 199)
+                                        : sf::Color(65, 83, 104));
+        if (enabled) {
+            drawUiRoundedRect(window, x, y + 3.f, w, h, 10.f, sf::Color(0, 0, 0, 55));
         }
+        drawUiRoundedRect(window, x, y + (pressed ? 1.f : 0.f), w, h, 10.f, fill, outline, 1.f);
 
-        // Pill shape (two end circles + center rectangle)
-        sf::CircleShape leftCap(radius);
-        leftCap.setPosition(x, y);
-        leftCap.setFillColor(fill);
-        leftCap.setOutlineThickness(1.f);
-        leftCap.setOutlineColor(outline);
-        window.draw(leftCap);
-
-        sf::CircleShape rightCap(radius);
-        rightCap.setPosition(x + w - h, y);
-        rightCap.setFillColor(fill);
-        rightCap.setOutlineThickness(1.f);
-        rightCap.setOutlineColor(outline);
-        window.draw(rightCap);
-
-        sf::RectangleShape mid(sf::Vector2f(w - h, h));
-        mid.setPosition(x + radius, y);
-        mid.setFillColor(fill);
-        window.draw(mid);
-
-        // Clean top/bottom outline on center rect
-        sf::RectangleShape topLine(sf::Vector2f(w - h, 1.f));
-        topLine.setPosition(x + radius, y);
-        topLine.setFillColor(outline);
-        window.draw(topLine);
-        sf::RectangleShape botLine(sf::Vector2f(w - h, 1.f));
-        botLine.setPosition(x + radius, y + h - 1.f);
-        botLine.setFillColor(outline);
-        window.draw(botLine);
-
-        unsigned fontSize = primary ? 17 : 14;
+        unsigned fontSize = primary ? 15 : 14;
         sf::Color textCol = !enabled
-                            ? sf::Color(115, 125, 145)
-                            : (primary ? sf::Color::White : sf::Color(222, 230, 245));
+                            ? sf::Color(125, 138, 154)
+                            : (primary ? UI_TEXT : sf::Color(209, 221, 237));
         drawCentered(window, font, text, x + w * 0.5f, y + h * 0.5f - 1.f, fontSize, textCol);
     }
 };
@@ -2230,75 +2578,93 @@ static bool hasSavedSession(const string& saveFolder) {
 static void drawFrontPage(sf::RenderWindow& window, const sf::Font& font, const AppState& app,
                           bool hasSaved, bool hasFrontImage, const sf::Sprite& frontSprite,
                           const FrontButton& continueBtn, const FrontButton& newBtn, const FrontButton& exitBtn) {
-    window.clear(sf::Color(12, 16, 26));
-
+    window.clear(UI_BACKGROUND);
     if (hasFrontImage) {
         window.draw(frontSprite);
-        // Dark gradient overlay on the left so the menu and text remain crisp while the ambulance shines on the right
-        sf::Vertex overlay[4];
-        overlay[0] = sf::Vertex(sf::Vector2f(0.f, 0.f), sf::Color(10, 14, 24, 245));
-        overlay[1] = sf::Vertex(sf::Vector2f(WINDOW_W, 0.f), sf::Color(10, 14, 24, 65));
-        overlay[2] = sf::Vertex(sf::Vector2f(WINDOW_W, WINDOW_H), sf::Color(10, 14, 24, 145));
-        overlay[3] = sf::Vertex(sf::Vector2f(0.f, WINDOW_H), sf::Color(10, 14, 24, 250));
-        window.draw(overlay, 4, sf::Quads);
     }
 
-    // Left glass card centered vertically
-    const float cardX = 88.f;
-    const float cardY = (WINDOW_H - 560.f) * 0.5f;
-    const float cardW = 480.f;
-    const float cardH = 560.f;
+    sf::RectangleShape leftShade(sf::Vector2f(WINDOW_W * 0.56f, WINDOW_H));
+    leftShade.setPosition(sf::Vector2f(0.f, 0.f));
+    leftShade.setFillColor(sf::Color(8, 18, 31, hasFrontImage ? 205 : 255));
+    window.draw(leftShade);
 
-    sf::RectangleShape card(sf::Vector2f(cardW, cardH));
-    card.setPosition(cardX, cardY);
-    card.setFillColor(sf::Color(16, 21, 33, 224));
-    card.setOutlineThickness(1.f);
-    card.setOutlineColor(sf::Color(75, 130, 205, 140));
-    window.draw(card);
+    const float contentX = WINDOW_W * 0.065f;
+    const float contentW = WINDOW_W * 0.405f;
+    const float topY = WINDOW_H * 0.105f;
+    const float markSize = 50.f;
+    drawUiRoundedRect(window, contentX, topY, markSize, markSize, 11.f,
+                      sf::Color(41, 86, 137), sf::Color(87, 144, 204), 1.f);
+    drawUiRoundedRect(window, contentX + 22.f, topY + 10.f, 6.f, 30.f, 2.f, UI_TEXT);
+    drawUiRoundedRect(window, contentX + 10.f, topY + 22.f, 30.f, 6.f, 2.f, UI_TEXT);
+    drawText(window, font, "PulsePath", contentX + 66.f, topY - 1.f, 32, UI_TEXT);
+    drawText(window, font, "AMBULANCE DISPATCH SYSTEM", contentX + 68.f, topY + 34.f, 12,
+             sf::Color(144, 171, 201));
 
-    sf::RectangleShape accent(sf::Vector2f(5.f, 76.f));
-    accent.setPosition(cardX + 34.f, cardY + 40.f);
-    accent.setFillColor(sf::Color(65, 185, 250));
-    window.draw(accent);
+    float statusY = topY + 72.f;
+    drawPill(window, font, hasSaved ? "SAVED SESSION AVAILABLE" : "SYSTEM READY",
+             contentX, statusY, hasSaved ? 194.f : 132.f, 25.f,
+             sf::Color(25, 50, 70), sf::Color(142, 194, 227));
+    sf::CircleShape liveDot(3.5f);
+    liveDot.setPosition(sf::Vector2f(contentX + (hasSaved ? 178.f : 116.f), statusY + 9.f));
+    liveDot.setFillColor(sf::Color(94, 194, 151));
+    window.draw(liveDot);
 
-    drawText(window, font, "PulsePath", cardX + 52.f, cardY + 34.f, 46, sf::Color::White);
-    drawText(window, font, "Islamabad Emergency Dispatch", cardX + 54.f, cardY + 90.f, 17,
-             sf::Color(135, 200, 250));
+    drawText(window, font, "Every call deserves", contentX, WINDOW_H * 0.265f, 38, UI_TEXT);
+    drawText(window, font, "a faster response.", contentX, WINDOW_H * 0.325f, 38,
+             sf::Color(119, 177, 231));
+    drawText(window, font, "Coordinate ambulances, prioritize emergencies, and route",
+             contentX + 1.f, WINDOW_H * 0.405f, 15, sf::Color(177, 192, 210));
+    drawText(window, font, "patients to the nearest suitable hospital.",
+             contentX + 1.f, WINDOW_H * 0.435f, 15, sf::Color(177, 192, 210));
 
-    sf::RectangleShape divider(sf::Vector2f(cardW - 68.f, 1.f));
-    divider.setPosition(cardX + 34.f, cardY + 136.f);
-    divider.setFillColor(sf::Color(58, 74, 102));
-    window.draw(divider);
+    const float metricY = WINDOW_H * 0.505f;
+    const float metricGap = 10.f;
+    const float metricW = (contentW - metricGap * 2.f) / 3.f;
+    const float metricH = 66.f;
+    const int metricValues[3] = {
+        app.sys->getGraph().getNodeCount(),
+        app.sys->getAmbulanceCount(),
+        app.sys->getHospitalCount()
+    };
+    const string metricLabels[3] = {"LOCATIONS", "AMBULANCES", "HOSPITALS"};
+    for (int i = 0; i < 3; i++) {
+        float mx = contentX + i * (metricW + metricGap);
+        drawUiRoundedRect(window, mx, metricY, metricW, metricH, 9.f,
+                          sf::Color(18, 30, 44), sf::Color(39, 57, 77), 1.f);
+        drawText(window, font, intToText(metricValues[i]), mx + 13.f, metricY + 8.f, 21, UI_TEXT);
+        drawText(window, font, metricLabels[i], mx + 13.f, metricY + 39.f, 10, UI_MUTED);
+    }
 
-    drawText(window, font, "Real-time triage & shortest-path hospital routing", cardX + 34.f, cardY + 156.f, 15,
-             sf::Color(225, 232, 245));
-    drawText(window, font, "- Priority Queue (Binary Heap) emergency triage", cardX + 34.f, cardY + 194.f, 13,
-             sf::Color(168, 184, 210));
-    drawText(window, font, "- Weighted Graph & Dijkstra shortest-path dispatch", cardX + 34.f, cardY + 218.f, 13,
-             sf::Color(168, 184, 210));
-    drawText(window, font, "- Hash Table active records & AVL Tree history", cardX + 34.f, cardY + 242.f, 13,
-             sf::Color(168, 184, 210));
-
-    // Loaded dataset summary pill
-    string summary = hasSaved
-                     ? "Saved session found   |   Continue or Start New"
-                     : (intToText(app.sys->getGraph().getNodeCount()) + " Locations   |   "
-                        + intToText(app.sys->getAmbulanceCount()) + " Ambulances   |   "
-                        + intToText(app.sys->getHospitalCount()) + " Hospitals");
-    sf::RectangleShape badge(sf::Vector2f(cardW - 68.f, 32.f));
-    badge.setPosition(cardX + 34.f, cardY + 286.f);
-    badge.setFillColor(sf::Color(24, 32, 48));
-    badge.setOutlineThickness(1.f);
-    badge.setOutlineColor(sf::Color(64, 92, 135, 160));
-    window.draw(badge);
-    drawCentered(window, font, summary, cardX + cardW * 0.5f, cardY + 301.f, 12, sf::Color(160, 220, 245));
-
+    float buttonY = WINDOW_H * 0.625f;
     continueBtn.draw(window, font);
     newBtn.draw(window, font);
     exitBtn.draw(window, font);
+    drawText(window, font, hasSaved
+                 ? "Continue resumes your saved dispatch. Start New resets active cases."
+                 : "Start a new dispatch session with the city response network.",
+             contentX, buttonY + 115.f, 12, UI_MUTED);
+    drawText(window, font, string("Enter: ") + (hasSaved ? "continue dispatch" : "enter dashboard")
+                 + "     Esc: exit",
+             contentX, WINDOW_H * 0.86f, 12, sf::Color(119, 139, 162));
 
-    drawText(window, font, "Press Enter to Begin   |   Esc to Exit", cardX + 34.f, cardY + 516.f, 12,
-             sf::Color(145, 160, 185));
+    if (!hasFrontImage) {
+        sf::CircleShape emblem(72.f);
+        emblem.setOrigin(sf::Vector2f(72.f, 72.f));
+        emblem.setPosition(sf::Vector2f(WINDOW_W * 0.78f, WINDOW_H * 0.42f));
+        emblem.setFillColor(sf::Color(31, 57, 82));
+        emblem.setOutlineThickness(1.5f);
+        emblem.setOutlineColor(sf::Color(78, 121, 164));
+        window.draw(emblem);
+        drawUiRoundedRect(window, WINDOW_W * 0.78f - 9.f, WINDOW_H * 0.42f - 39.f,
+                          18.f, 78.f, 6.f, sf::Color(213, 227, 243));
+        drawUiRoundedRect(window, WINDOW_W * 0.78f - 39.f, WINDOW_H * 0.42f - 9.f,
+                          78.f, 18.f, 6.f, sf::Color(213, 227, 243));
+    }
+
+    sf::RectangleShape footerLine(sf::Vector2f(WINDOW_W * 0.87f, 1.f));
+    footerLine.setPosition(sf::Vector2f(contentX, WINDOW_H * 0.92f));
+    footerLine.setFillColor(sf::Color(34, 49, 66));
+    window.draw(footerLine);
 }
 
 static System* loadFreshWorld(const string& folder, string& outMsg) {
@@ -2341,7 +2707,11 @@ static bool loadSessionFolder(AppState& app, InputBox& caseIdBox, const string& 
 
 int main(int argc, char* argv[]) {
     sf::VideoMode desktop = sf::VideoMode::getDesktopMode();
+#if SFML_VERSION_MAJOR >= 3
+    updateLayoutMetrics(static_cast<float>(desktop.size.x), static_cast<float>(desktop.size.y));
+#else
     updateLayoutMetrics(static_cast<float>(desktop.width), static_cast<float>(desktop.height));
+#endif
 
     const string baseFolder = (argc > 1) ? string(argv[1]) : string("data_islamabad");
     const string saveFolder = (argc > 1) ? string(argv[1]) : string("data_saved");
@@ -2357,50 +2727,93 @@ int main(int argc, char* argv[]) {
     setStatus(app, STATUS_OK, initMessage);
 
     sf::Font font;
-    if (!font.loadFromFile("assets/arial.ttf")) {
+    if (!ppFontOpen(font, "assets/arial.ttf")) {
         cout << "Could not load assets/arial.ttf. Run from the PulsePath folder." << endl;
         delete app.sys;
         return 1;
     }
 
     sf::Texture frontTexture;
-    sf::Sprite frontSprite;
-    bool hasFrontImage = frontTexture.loadFromFile("assets/front_ambulance.jpg");
+    sf::Sprite frontSprite(frontTexture);
+    bool hasFrontImage = ppTextureLoad(frontTexture, "assets/front_ambulance.jpg");
     if (hasFrontImage) {
         frontTexture.setSmooth(true);
+#if SFML_VERSION_MAJOR < 3
         frontSprite.setTexture(frontTexture);
+#endif
         sf::Vector2u texSize = frontTexture.getSize();
-        float sx = WINDOW_W / static_cast<float>(texSize.x);
-        float sy = WINDOW_H / static_cast<float>(texSize.y);
-        float coverScale = (sx > sy) ? sx : sy;
-        frontSprite.setScale(coverScale, coverScale);
-        float drawW = static_cast<float>(texSize.x) * coverScale;
-        float drawH = static_cast<float>(texSize.y) * coverScale;
-        frontSprite.setPosition((WINDOW_W - drawW) * 0.5f + 110.f, (WINDOW_H - drawH) * 0.5f);
+        float targetAspect = WINDOW_W / WINDOW_H;
+        float imageAspect = static_cast<float>(texSize.x) / static_cast<float>(texSize.y);
+#if SFML_VERSION_MAJOR >= 3
+        sf::IntRect crop(sf::Vector2i(0, 0),
+                         sf::Vector2i(static_cast<int>(texSize.x), static_cast<int>(texSize.y)));
+#else
+        sf::IntRect crop(0, 0, static_cast<int>(texSize.x), static_cast<int>(texSize.y));
+#endif
+        if (imageAspect > targetAspect) {
+#if SFML_VERSION_MAJOR >= 3
+            crop.size.x = static_cast<int>(static_cast<float>(texSize.y) * targetAspect);
+            crop.position.x = (static_cast<int>(texSize.x) - crop.size.x) / 2;
+#else
+            crop.width = static_cast<int>(static_cast<float>(texSize.y) * targetAspect);
+            crop.left = (static_cast<int>(texSize.x) - crop.width) / 2;
+#endif
+        } else {
+#if SFML_VERSION_MAJOR >= 3
+            crop.size.y = static_cast<int>(static_cast<float>(texSize.x) / targetAspect);
+            crop.position.y = (static_cast<int>(texSize.y) - crop.size.y) / 2;
+#else
+            crop.height = static_cast<int>(static_cast<float>(texSize.x) / targetAspect);
+            crop.top = (static_cast<int>(texSize.y) - crop.height) / 2;
+#endif
+        }
+        frontSprite.setTextureRect(crop);
+#if SFML_VERSION_MAJOR >= 3
+        frontSprite.setScale(sf::Vector2f(WINDOW_W / static_cast<float>(crop.size.x),
+                                          WINDOW_H / static_cast<float>(crop.size.y)));
+#else
+        frontSprite.setScale(WINDOW_W / static_cast<float>(crop.width),
+                             WINDOW_H / static_cast<float>(crop.height));
+#endif
+        frontSprite.setPosition(sf::Vector2f(0.f, 0.f));
+        frontSprite.setColor(sf::Color(232, 238, 244));
     }
 
+#if SFML_VERSION_MAJOR >= 3
+    sf::RenderWindow window(desktop,
+                            "PulsePath - Emergency Dispatch",
+                            sf::State::Fullscreen);
+#else
     sf::RenderWindow window(desktop,
                             "PulsePath - Emergency Dispatch",
                             sf::Style::Fullscreen);
+#endif
     window.setFramerateLimit(60);
 
-    // Modern pill-style front page buttons
+    // Welcome page actions retain their original navigation behavior.
     bool hasSaved = hasSavedSession(saveFolder);
-    float frontCardX = 88.f;
-    float frontCardY = (WINDOW_H - 560.f) * 0.5f;
+    float frontCardX = WINDOW_W * 0.065f;
+    float frontContentW = WINDOW_W * 0.405f;
+    float frontButtonY = WINDOW_H * 0.625f;
+    float frontButtonW = frontContentW - 10.f;
+    float frontSmallGap = 10.f;
+    float frontSmallW = (frontButtonW - frontSmallGap) * 0.5f;
     FrontButton frontContinueBtn, frontNewBtn, frontExitBtn;
-    frontContinueBtn.setup("Continue", frontCardX + 34.f, frontCardY + 350.f, 412.f, 50.f, hasSaved, hasSaved);
-    frontNewBtn.setup("Start New", frontCardX + 34.f, frontCardY + 416.f, 200.f, 42.f, !hasSaved, true);
-    frontExitBtn.setup("Exit", frontCardX + 246.f, frontCardY + 416.f, 200.f, 42.f, false, true);
+    frontContinueBtn.setup("Continue Dispatch", frontCardX, frontButtonY, frontButtonW, 52.f,
+                           hasSaved, hasSaved);
+    frontNewBtn.setup("Start New Dispatch", frontCardX, frontButtonY + 62.f, frontSmallW, 44.f,
+                      !hasSaved, true);
+    frontExitBtn.setup("Exit", frontCardX + frontSmallW + frontSmallGap, frontButtonY + 62.f,
+                       frontSmallW, 44.f, false, true);
 
     // Top toolbar buttons
-    Button addBtn, dispatchBtn, menuBtn, historyBtn, saveBtn, loadBtn, searchBtn, clearBtn, exitTopBtn, hideRouteBtn;
+    Button addBtn, dispatchBtn, menuBtn, historyBtn, saveBtn, recordsBtn, searchBtn, clearBtn, exitTopBtn, hideRouteBtn;
     addBtn.setup("+ Add Case", font, 140.f, 9.f, 102.f, 36.f, BTN_SUCCESS, 14);
     dispatchBtn.setup("Dispatch Next", font, 248.f, 9.f, 118.f, 36.f, BTN_PRIMARY, 14);
     menuBtn.setup("Menu", font, 372.f, 9.f, 70.f, 36.f, BTN_NEUTRAL, 14);
     historyBtn.setup("History", font, 448.f, 9.f, 78.f, 36.f, BTN_NEUTRAL, 14);
     saveBtn.setup("Save", font, 532.f, 9.f, 68.f, 36.f, BTN_NEUTRAL, 14);
-    loadBtn.setup("Load", font, 606.f, 9.f, 68.f, 36.f, BTN_NEUTRAL, 14);
+    recordsBtn.setup("Records", font, 606.f, 9.f, 78.f, 36.f, BTN_NEUTRAL, 13);
 
     InputBox caseIdBox;
     caseIdBox.setup(font, WINDOW_W - 318.f, 9.f, 106.f, 36.f, 9, "Case ID");
@@ -2432,9 +2845,14 @@ int main(int argc, char* argv[]) {
     while (window.isOpen() && !app.shouldClose) {
         MapTransform mapT = computeMapTransform(app.sys->getGraph());
 
+#if SFML_VERSION_MAJOR >= 3
+        while (const std::optional<sf::Event> nextEvent = window.pollEvent()) {
+            const sf::Event& event = *nextEvent;
+#else
         sf::Event event;
         while (window.pollEvent(event)) {
-            if (event.type == sf::Event::Closed) {
+#endif
+            if (PP_EVENT_CLOSED(event)) {
                 if (app.screen == SCREEN_DISPATCH && app.dirty && dialog.kind != DIALOG_EXIT_CONFIRM) {
                     startDialog(dialog, DIALOG_EXIT_CONFIRM, "Unsaved Changes");
                     addLine(dialog, "You have unsaved changes in the current dispatch session.");
@@ -2452,8 +2870,13 @@ int main(int argc, char* argv[]) {
                 frontContinueBtn.setPrimary(hasSaved);
                 frontNewBtn.setPrimary(!hasSaved);
 
+#if SFML_VERSION_MAJOR >= 3
+                if (const auto* key = event.getIf<sf::Event::KeyPressed>()) {
+                    if (key->code == PP_KEYBOARD_RETURN || key->code == PP_KEYBOARD_SPACE) {
+#else
                 if (event.type == sf::Event::KeyPressed) {
-                    if (event.key.code == sf::Keyboard::Return || event.key.code == sf::Keyboard::Space) {
+                    if (event.key.code == PP_KEYBOARD_RETURN || event.key.code == PP_KEYBOARD_SPACE) {
+#endif
                         string loadMsg;
                         if (hasSaved && loadSessionFolder(app, caseIdBox, saveFolder, saveFolder, false, loadMsg)) {
                             setStatus(app, STATUS_OK, "Resumed last saved session.");
@@ -2462,12 +2885,24 @@ int main(int argc, char* argv[]) {
                             setStatus(app, STATUS_OK, loadMsg);
                             app.screen = SCREEN_DISPATCH;
                         }
-                    } else if (event.key.code == sf::Keyboard::Escape) {
+#if SFML_VERSION_MAJOR >= 3
+                    } else if (key->code == PP_KEYBOARD_ESCAPE) {
+#else
+                    } else if (event.key.code == PP_KEYBOARD_ESCAPE) {
+#endif
                         window.close();
                     }
-                } else if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+                } else if (PP_EVENT_MOUSE_PRESSED(event)) {
+#if SFML_VERSION_MAJOR >= 3
+                    const auto* mouse = event.getIf<sf::Event::MouseButtonPressed>();
+                    if (!mouse || mouse->button != PP_MOUSE_LEFT) continue;
+                    float mx = static_cast<float>(mouse->position.x);
+                    float my = static_cast<float>(mouse->position.y);
+#else
+                    if (event.mouseButton.button != PP_MOUSE_LEFT) continue;
                     float mx = static_cast<float>(event.mouseButton.x);
                     float my = static_cast<float>(event.mouseButton.y);
+#endif
                     string loadMsg;
                     if (frontContinueBtn.contains(mx, my)) {
                         if (loadSessionFolder(app, caseIdBox, saveFolder, saveFolder, false, loadMsg)) {
@@ -2505,20 +2940,37 @@ int main(int argc, char* argv[]) {
                     syncRouteForSelectedCase(app);
                 } else if (trimText(caseIdBox.getText()).empty()) {
                     app.selectedCaseId = NO_ID;
-                    app.hasRoute = false;
+                    syncRouteForSelectedCase(app);
                 }
             }
 
-            if (event.type == sf::Event::KeyPressed && event.key.code == sf::Keyboard::Return
+#if SFML_VERSION_MAJOR >= 3
+            if (const auto* key = event.getIf<sf::Event::KeyPressed>()) {
+                if (key->code == PP_KEYBOARD_RETURN
+                    && caseIdBox.isFocused()) {
+                    searchFromBox(app, dialog, font, caseIdBox);
+                    continue;
+                }
+            }
+#else
+            if (event.type == sf::Event::KeyPressed && event.key.code == PP_KEYBOARD_RETURN
                 && caseIdBox.isFocused()) {
                 searchFromBox(app, dialog, font, caseIdBox);
                 continue;
             }
+#endif
 
+#if SFML_VERSION_MAJOR >= 3
+            if (const auto* wheel = event.getIf<sf::Event::MouseWheelScrolled>()) {
+                float mx = static_cast<float>(wheel->position.x);
+                float my = static_cast<float>(wheel->position.y);
+                int step = (wheel->delta > 0) ? -1 : 1;
+#else
             if (event.type == sf::Event::MouseWheelScrolled) {
                 float mx = static_cast<float>(event.mouseWheelScroll.x);
                 float my = static_cast<float>(event.mouseWheelScroll.y);
                 int step = (event.mouseWheelScroll.delta > 0) ? -1 : 1;
+#endif
                 if (pointInRect(mx, my, SIDEBAR_X, WAIT_Y, SIDEBAR_W, WAIT_H)) {
                     app.waitingScroll += step;
                 } else if (pointInRect(mx, my, SIDEBAR_X, PROG_Y, SIDEBAR_W, PROG_H)) {
@@ -2531,9 +2983,16 @@ int main(int argc, char* argv[]) {
                 continue;
             }
 
-            if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left) {
+#if SFML_VERSION_MAJOR >= 3
+            if (const auto* mouse = event.getIf<sf::Event::MouseButtonPressed>()) {
+                if (mouse->button != PP_MOUSE_LEFT) continue;
+                float mx = static_cast<float>(mouse->position.x);
+                float my = static_cast<float>(mouse->position.y);
+#else
+            if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == PP_MOUSE_LEFT) {
                 float mx = static_cast<float>(event.mouseButton.x);
                 float my = static_cast<float>(event.mouseButton.y);
+#endif
                 string message;
 
                 // Toolbar buttons
@@ -2566,17 +3025,15 @@ int main(int argc, char* argv[]) {
                     } else {
                         setStatus(app, STATUS_ERR, message);
                     }
-                } else if (loadBtn.contains(mx, my)) {
-                    startDialog(dialog, DIALOG_LOAD, "Reload Saved Data");
-                    addLine(dialog, "Loading replaces everything currently in memory.");
-                    addLine(dialog, "Any unsaved changes will be lost.");
-                    finishDialog(dialog, font, "Reload", BTN_WARNING, "", BTN_NEUTRAL, "Cancel");
+                } else if (recordsBtn.contains(mx, my)) {
+                    openRecordsDialog(dialog, app, font);
                 } else if (searchBtn.contains(mx, my)) {
                     searchFromBox(app, dialog, font, caseIdBox);
                 } else if (clearBtn.contains(mx, my)) {
                     selectCase(app, caseIdBox, NO_ID);
                     app.selectedNode = -1;
                     app.hasRoute = false;
+                    app.routePreDispatch = false;
                     app.isDeparting = false;
                     setStatus(app, STATUS_INFO, "Selection cleared.");
                 } else if (exitTopBtn.contains(mx, my)) {
@@ -2590,6 +3047,7 @@ int main(int argc, char* argv[]) {
                     }
                 } else if (app.hasRoute && hideRouteBtn.contains(mx, my)) {
                     app.hasRoute = false;
+                    app.routePreDispatch = false;
                 }
                 // Sidebar scroll buttons
                 else if (sb.waitUp.contains(mx, my)) {
@@ -2627,20 +3085,7 @@ int main(int argc, char* argv[]) {
                             setStatus(app, STATUS_ERR, message);
                         }
                     } else if (sel != nullptr && sel->status == DISPATCHED && sb.selDeliver.contains(mx, my)) {
-                        int id = sel->id;
-                        DispatchInfo departInfo;
-                        bool hadRoute = resolveRouteForCase(app, id, departInfo);
-                        if (app.sys->markDelivered(id, message)) {
-                            app.dirty = true;
-                            app.savedRoutes.remove(id);
-                            if (app.hasRoute && app.route.caseId == id) {
-                                app.hasRoute = false;
-                            }
-                            if (hadRoute) {
-                                app.departRoute = departInfo;
-                                app.isDeparting = true;
-                                app.animClock.restart();
-                            }
+                        if (markEmergencyDelivered(app, sel->id, message)) {
                             setStatus(app, STATUS_OK, message);
                         } else {
                             setStatus(app, STATUS_ERR, message);
@@ -2656,7 +3101,20 @@ int main(int argc, char* argv[]) {
                     // Sidebar row clicks
                     else {
                         bool handled = false;
+                        for (int i = 0; i < app.deliverHitCount; i++) {
+                            const RowHit& hit = app.deliverHits[i];
+                            if (pointInRect(mx, my, hit.x, hit.y, hit.w, hit.h)) {
+                                if (markEmergencyDelivered(app, hit.id, message)) {
+                                    setStatus(app, STATUS_OK, message);
+                                } else {
+                                    setStatus(app, STATUS_ERR, message);
+                                }
+                                handled = true;
+                                break;
+                            }
+                        }
                         for (int i = 0; i < app.waitingHitCount; i++) {
+                            if (handled) break;
                             const RowHit& hit = app.waitingHits[i];
                             if (pointInRect(mx, my, hit.x, hit.y, hit.w, hit.h)) {
                                 bool dbl = (app.lastClickedCaseId == hit.id
@@ -2799,7 +3257,7 @@ int main(int argc, char* argv[]) {
             menuBtn.updateHover(mx, my);
             historyBtn.updateHover(mx, my);
             saveBtn.updateHover(mx, my);
-            loadBtn.updateHover(mx, my);
+            recordsBtn.updateHover(mx, my);
             searchBtn.updateHover(mx, my);
             clearBtn.updateHover(mx, my);
             exitTopBtn.updateHover(mx, my);
@@ -2822,31 +3280,30 @@ int main(int argc, char* argv[]) {
         }
 
         // ---------- Render ----------
-        window.clear(sf::Color(15, 18, 26));
+        window.clear(UI_BACKGROUND);
 
         // Top toolbar background
         sf::RectangleShape topBar(sf::Vector2f(WINDOW_W, 54.f));
-        topBar.setFillColor(sf::Color(22, 27, 38));
+        topBar.setFillColor(sf::Color(17, 27, 40));
         window.draw(topBar);
         sf::RectangleShape topLine(sf::Vector2f(WINDOW_W, 1.f));
-        topLine.setPosition(0.f, 53.f);
-        topLine.setFillColor(sf::Color(58, 72, 96));
+        topLine.setPosition(sf::Vector2f(0.f, 53.f));
+        topLine.setFillColor(sf::Color(42, 59, 78));
         window.draw(topLine);
 
-        // Brand badge
-        sf::RectangleShape brandAccent(sf::Vector2f(4.f, 30.f));
-        brandAccent.setPosition(14.f, 12.f);
-        brandAccent.setFillColor(sf::Color(65, 175, 245));
-        window.draw(brandAccent);
-        drawText(window, font, "PulsePath", 24.f, 11.f, 18, sf::Color::White);
-        drawText(window, font, "Islamabad Dispatch", 24.f, 31.f, 11, sf::Color(135, 175, 225));
+        drawUiRoundedRect(window, 14.f, 10.f, 32.f, 32.f, 9.f,
+                          sf::Color(39, 78, 120), sf::Color(72, 119, 169), 1.f);
+        drawUiRoundedRect(window, 27.f, 16.f, 6.f, 20.f, 2.f, sf::Color(210, 230, 250));
+        drawUiRoundedRect(window, 20.f, 23.f, 20.f, 6.f, 2.f, sf::Color(210, 230, 250));
+        drawText(window, font, "PulsePath", 54.f, 9.f, 17, UI_TEXT);
+        drawText(window, font, "DISPATCH", 55.f, 30.f, 9, sf::Color(139, 165, 192));
 
         addBtn.draw(window);
         dispatchBtn.draw(window);
         menuBtn.draw(window);
         historyBtn.draw(window);
         saveBtn.draw(window);
-        loadBtn.draw(window);
+        recordsBtn.draw(window);
 
         // Live summary stats pill in toolbar
         int freeAmb = 0;
@@ -2859,18 +3316,15 @@ int main(int argc, char* argv[]) {
         string statsText = "Wait: " + intToText(app.sys->getWaitingCount())
                                 + "   |   Active: " + intToText(app.sys->getActiveCount())
                                 + "   |   Free Amb: " + intToText(freeAmb) + "/" + intToText(aIds.size());
-        sf::RectangleShape statsPill(sf::Vector2f(264.f, 30.f));
-        statsPill.setPosition(692.f, 12.f);
-        statsPill.setFillColor(sf::Color(28, 35, 48));
-        statsPill.setOutlineThickness(1.f);
-        statsPill.setOutlineColor(sf::Color(54, 68, 92));
-        window.draw(statsPill);
+        drawUiRoundedRect(window, 692.f, 12.f, 264.f, 30.f, 9.f,
+                          sf::Color(23, 36, 51), sf::Color(45, 64, 85), 1.f);
         drawCentered(window, font, statsText, 824.f, 26.f, 13, sf::Color(190, 212, 242));
         if (app.dirty) {
-            drawText(window, font, "* Unsaved", 970.f, 18.f, 12, sf::Color(245, 185, 80));
+            drawPill(window, font, "UNSAVED", 970.f, 14.f, 66.f, 25.f,
+                     sf::Color(95, 70, 38), sf::Color(244, 202, 132));
         }
 
-        drawText(window, font, "ID:", WINDOW_W - 344.f, 17.f, 14, sf::Color(190, 200, 220));
+        drawText(window, font, "CASE ID", WINDOW_W - 354.f, 19.f, 10, UI_MUTED);
         caseIdBox.draw(window);
         searchBtn.draw(window);
         clearBtn.draw(window);
@@ -2883,15 +3337,11 @@ int main(int argc, char* argv[]) {
         drawResourcePanels(window, font, app, sb, mx, my);
 
         // Status bar
-        sf::RectangleShape statusBar(sf::Vector2f(WINDOW_W - 20.f, 24.f));
-        statusBar.setPosition(10.f, STATUS_Y);
-        statusBar.setFillColor(sf::Color(26, 31, 43));
-        statusBar.setOutlineThickness(1.f);
-        statusBar.setOutlineColor(sf::Color(55, 66, 86));
-        window.draw(statusBar);
+        drawUiRoundedRect(window, 10.f, STATUS_Y, WINDOW_W - 20.f, 24.f, 7.f,
+                          sf::Color(17, 28, 41), sf::Color(38, 54, 72), 1.f);
 
         sf::CircleShape dot(4.5f);
-        dot.setPosition(18.f, STATUS_Y + 7.5f);
+        dot.setPosition(sf::Vector2f(18.f, STATUS_Y + 7.5f));
         sf::Color statusColor(220, 226, 238);
         if (app.statusKind == STATUS_OK) {
             dot.setFillColor(sf::Color(70, 205, 120));
@@ -2906,7 +3356,7 @@ int main(int argc, char* argv[]) {
             dot.setFillColor(sf::Color(100, 175, 245));
         }
         window.draw(dot);
-        drawText(window, font, fitText(app.status, 185), 32.f, STATUS_Y + 3.f, 13, statusColor);
+        drawText(window, font, fitText(app.status, 185), 32.f, STATUS_Y + 3.f, 12, statusColor);
 
         if (dialog.kind != DIALOG_NONE) {
             drawDialog(window, font, dialog, app, mx, my);

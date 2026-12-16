@@ -31,9 +31,8 @@ PulsePath/
 
 ## Requirements
 
-- Windows with MinGW g++ (C++11). The console app and tests work with MinGW 6.3.0 or newer.
-- For the GUI only: **MinGW 7.3.0 (32-bit, DW2)** and **SFML 2.5.1 GCC 7.3.0 MinGW (DW2) 32-bit**.
-  The SFML build must match the compiler exactly.
+- Windows with a C++17 MinGW or MSYS2 compiler.
+- SFML 3.x for the GUI (the source also keeps compatibility with SFML 2.x).
 
 ## Build and run: console version
 
@@ -59,13 +58,18 @@ Copy-Item data data_demo -Recurse
 
 ## Build and run: GUI version
 
-1. Install SFML so that `C:\SFML\include` and `C:\SFML\lib` exist (change `SFML_DIR` in the Makefile if yours is elsewhere).
+1. Install SFML and set `SFML_DIR` in the Makefile if it is not `C:\msys64\ucrt64`.
 2. Copy `arial.ttf` from `C:\Windows\Fonts` into `assets`.
-3. Copy these DLLs next to the `.exe`: `sfml-graphics-2.dll`, `sfml-window-2.dll`, `sfml-system-2.dll` (from `C:\SFML\bin`) and `libgcc_s_dw2-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll` (from the 7.3.0 compiler's `bin` folder).
-4. Put the 7.3.0 compiler first in PATH for this terminal and build:
+3. Keep the matching SFML DLLs and compiler runtime DLLs available on `PATH`.
+4. Build with C++17:
+
+The welcome screen and dispatch dashboard share a dark navy/slate visual system.
+Rounded controls, emergency cards, resource status indicators, and the map frame
+are drawn with SFML shapes; the existing navigation, graph, route colors, and
+dispatch/delivery interactions remain in place.
 
 ```powershell
-$env:Path = "C:\SFML\mingw32\bin;" + $env:Path
+$env:Path = "C:\msys64\ucrt64\bin;" + $env:Path
 g++ --version
 mingw32-make gui
 .\pulsepath_gui.exe data_demo
@@ -74,7 +78,7 @@ mingw32-make gui
 Without make:
 
 ```powershell
-g++ -std=c++11 -Wall -Wextra -Iinclude -IC:\SFML\include src\gui_main.cpp src\FileHandler.cpp src\System.cpp src\Graph.cpp -o pulsepath_gui.exe -LC:\SFML\lib -lsfml-graphics -lsfml-window -lsfml-system
+g++ -std=c++17 -Wall -Wextra -Iinclude -IC:\msys64\ucrt64\include src\gui_main.cpp src\FileHandler.cpp src\System.cpp src\Graph.cpp -o pulsepath_gui.exe -LC:\msys64\ucrt64\lib -lsfml-graphics -lsfml-window -lsfml-system
 ```
 
 ## Run the tests
@@ -85,7 +89,7 @@ mingw32-make test
 
 Each test prints `[PASS]` or `[FAIL]` lines and ends with a `Passed/Failed` count.
 `tests/test_main.cpp` covers the core edge cases plus the full workflow
-(32 checks). Run it alone with:
+(35 checks). Run it alone with:
 
 ```powershell
 g++ -std=c++11 -Wall -Wextra -Iinclude tests\test_main.cpp src\FileHandler.cpp src\System.cpp src\Graph.cpp -o test_main.exe
@@ -106,6 +110,15 @@ Expected totals: stage 2a 24, 2b 18, 3a 16, 3b 15, stage 4 30, 5a 34, 5b 25, 5c 
 4. **Discharge:** status Discharged, the bed is freed, and the case moves from the hash
    table into the AVL history tree.
 
+In the GUI, the highest-priority waiting case shows a blue ambulance-to-patient route and
+a green patient-to-hospital route. Dispatch changes those route colors to orange and red.
+Patient icons use yellow, orange, and red for low, medium, and high/critical severity.
+Each dispatched row has its own **Mark Delivered** action; delivery records the hospital
+arrival time and keeps the existing ambulance animation.
+The **Records** toolbar view groups active and discharged cases by hospital, searches
+by exact case ID or patient name, opens full case details, and allows delivered patients
+to be discharged without removing their records from the list.
+
 Status order is always Waiting, Dispatched, Delivered, Discharged. Other transitions are rejected.
 
 ## Data file formats
@@ -116,7 +129,7 @@ All four files allow blank lines and `#` comment lines.
 - `ambulances.txt`: count; one line per ambulance `id location free` (`free` is 1 or 0).
 - `hospitals.txt`: count; one line per hospital `id location totalBeds availableBeds`.
 - `cases.txt`: `nextArrivalNumber eventCounter`; case count; one line per case
-  `id name type location severity status ambulanceId hospitalId sequence historyCount` followed by a `status eventNumber` pair per history entry.
+  `id name type location severity status ambulanceId hospitalId sequence historyCount` followed by a `status eventNumber` pair per history entry and an optional hospital-arrival Unix timestamp. Older files without the timestamp remain supported.
 
 A missing or damaged file is reported with the file name and line number, and the program does not start with partial data.
 

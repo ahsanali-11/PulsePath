@@ -219,6 +219,31 @@ void test7EqualSeverities() {
           "the earliest case (30) is dispatched first");
 }
 
+void testRecommendedDispatch() {
+    std::cout << "--- 7a. Recommended routes follow priority without dispatching ---" << std::endl;
+    System sys;
+    setupSystem(sys, 5, 5, 5);
+    addCase(sys, 30, 2, 2);
+
+    DispatchInfo recommended;
+    std::string message;
+    bool firstRecommendation = sys.getRecommendedDispatch(recommended, message);
+    bool unchanged = sys.getWaitingCount() == 1 && sys.findEmergency(30)->status == WAITING
+                     && ambulancesAllFree(sys) && totalFreeBeds(sys) == 15;
+    check(firstRecommendation && recommended.caseId == 30 && unchanged,
+          "recommended route does not reserve an ambulance or hospital bed");
+
+    addCase(sys, 20, 4, 5);
+    bool priorityUpdated = sys.getRecommendedDispatch(recommended, message)
+                           && recommended.caseId == 20 && recommended.ambulanceId == 12
+                           && recommended.hospitalId == 12
+                           && listToString(recommended.routeToPatient) == "4"
+                           && listToString(recommended.routeToHospital) == "4 5";
+    check(priorityUpdated && sys.findEmergency(20)->status == WAITING
+          && sys.findEmergency(30)->status == WAITING && ambulancesAllFree(sys),
+          "higher-priority case receives the updated Dijkstra route without changing state");
+}
+
 void test8DuplicateId() {
     std::cout << "--- 8. Duplicate case ID ---" << std::endl;
     System sys;
@@ -358,8 +383,16 @@ void test15FullWorkflow() {
           && !sys.findAmbulance(1)->isFree, "dispatch: ambulance 1 busy, hospital 1 bed reserved");
 
     bool delivered = sys.markDelivered(201, message);
+    long long deliveredAt = sys.findEmergency(201)->deliveredAt;
     bool ambulanceMoved = sys.findAmbulance(1)->isFree && sys.findAmbulance(1)->location == 1;
     bool bedStillReserved = sys.findHospital(1)->availableBeds == 0;
+    System restored;
+    setupSystem(restored, 0, 3, 5);
+    bool saved = saveCases(sys, TMP_FILE, message);
+    bool loaded = saved && loadCases(restored, TMP_FILE, message);
+    check(deliveredAt > 0 && loaded && restored.findEmergency(201) != nullptr
+          && restored.findEmergency(201)->deliveredAt == deliveredAt,
+          "hospital arrival timestamp is recorded and survives saving and loading");
     bool discharged = sys.dischargePatient(201, message);
     LinkedList<int> history;
     sys.getDischargedIds(history);
@@ -382,6 +415,7 @@ int main() {
     test5HospitalUnreachable();
     test6EqualDistances();
     test7EqualSeverities();
+    testRecommendedDispatch();
     test8DuplicateId();
     test9InvalidInput();
     test10BadFiles();

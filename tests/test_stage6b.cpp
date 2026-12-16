@@ -463,9 +463,24 @@ void testSaveAndReload() {
           "saving the reloaded system gives exactly the same four files");
 
     std::string casesText = readFile("tests/cases.txt");
-    check(casesText.find("7 12\n5\n101 Ahmed Heart_attack 3 5 Delivered 2 1 2 3 Waiting 5 Dispatched 8 Delivered 9\n") == 0
-          && contains(casesText, "104 Zain Fall 8 4 Dispatched 3 2 5 2 Waiting 10 Dispatched 11\n")
-          && contains(casesText, "100 Imran Fever 5 1 Discharged 1 1 1 4 Waiting 1 Dispatched 2 Delivered 3 Discharged 4\n"),
+    const std::string deliveredPrefix =
+        "101 Ahmed Heart_attack 3 5 Delivered 2 1 2 3 Waiting 5 Dispatched 8 Delivered 9 ";
+    size_t headerEnd = casesText.find('\n');
+    size_t countEnd = headerEnd == std::string::npos ? std::string::npos : casesText.find('\n', headerEnd + 1);
+    size_t firstLineEnd = countEnd == std::string::npos ? std::string::npos : casesText.find('\n', countEnd + 1);
+    std::string deliveredLine = (firstLineEnd == std::string::npos || countEnd == std::string::npos)
+                                ? "" : casesText.substr(countEnd + 1, firstLineEnd - countEnd - 1);
+    bool hasArrivalTimestamp = deliveredLine.compare(0, deliveredPrefix.size(), deliveredPrefix) == 0;
+    if (hasArrivalTimestamp) {
+        std::stringstream timestampParser(deliveredLine.substr(deliveredPrefix.size()));
+        long long timestamp = 0;
+        std::string extra;
+        hasArrivalTimestamp = static_cast<bool>(timestampParser >> timestamp) && timestamp > 0
+                              && !(timestampParser >> extra);
+    }
+    check(casesText.find("7 12\n5\n") == 0 && hasArrivalTimestamp
+          && contains(casesText, "104 Zain Fall 8 4 Dispatched 3 2 5 2 Waiting 10 Dispatched 11 0\n")
+          && contains(casesText, "100 Imran Fever 5 1 Discharged 1 1 1 4 Waiting 1 Dispatched 2 Delivered 3 Discharged 4 0\n"),
           "saved cases.txt has the expected text: counters, active cases first, then the history");
 
     System* viaSlash = loadSystem("tests/", message);

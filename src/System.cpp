@@ -1,4 +1,5 @@
 #include "System.h"
+#include <ctime>
 #include <sstream>
 using namespace std;
 
@@ -276,23 +277,23 @@ int System::chooseNearestHospital(const ShortestPaths& paths, bool& anyFreeBed) 
     return bestId;
 }
 
-bool System::dispatchNext(DispatchInfo& info, string& message) {
+bool System::getRecommendedDispatch(DispatchInfo& info, string& message) const {
     info = DispatchInfo();
 
-    // Steps 1-3: look at the highest-priority case without removing it
+    // Look at the highest-priority case without removing it.
     if (waiting.isEmpty()) {
         message = "There are no waiting emergencies to dispatch.";
         return false;
     }
     WaitingEntry top = waiting.peek();
-    Emergency* emergency = activeCases.find(top.caseId);
+    const Emergency* emergency = activeCases.find(top.caseId);
     if (emergency == nullptr) {
         message = "Internal error: waiting case " + numberToText(top.caseId)
                   + " is missing from the active cases.";
         return false;
     }
 
-    // Step 4: run Dijkstra once, from the patient's node
+    // Use the same Dijkstra search and resource selection as dispatchNext.
     ShortestPaths paths;
     graph.findShortestPaths(emergency->location, paths);
 
@@ -302,7 +303,6 @@ bool System::dispatchNext(DispatchInfo& info, string& message) {
     int ambulanceId = chooseNearestAmbulance(paths, anyFreeAmbulance);
     int hospitalId = chooseNearestHospital(paths, anyFreeBed);
 
-    // Steps 8-9: if either is missing, change nothing and explain why
     if (ambulanceId == NO_ID || hospitalId == NO_ID) {
         string problems = "";
         if (!anyFreeAmbulance) {
@@ -319,18 +319,12 @@ bool System::dispatchNext(DispatchInfo& info, string& message) {
         return false;
     }
 
-    // Step 10: both are available, so make the changes
-    Ambulance* ambulance = ambulances.find(ambulanceId);
-    Hospital* hospital = hospitals.find(hospitalId);
-
-    WaitingEntry removed;
-    waiting.removeTop(removed);
-    ambulance->isFree = false;
-    hospital->availableBeds--;
-    emergency->ambulanceId = ambulanceId;
-    emergency->hospitalId = hospitalId;
-    eventCounter++;
-    emergency->changeStatus(DISPATCHED, eventCounter);
+    const Ambulance* ambulance = ambulances.find(ambulanceId);
+    const Hospital* hospital = hospitals.find(hospitalId);
+    if (ambulance == nullptr || hospital == nullptr) {
+        message = "Internal error: a recommended ambulance or hospital does not exist.";
+        return false;
+    }
 
     info.caseId = top.caseId;
     info.ambulanceId = ambulanceId;
@@ -346,9 +340,37 @@ bool System::dispatchNext(DispatchInfo& info, string& message) {
     }
     paths.getPath(hospital->location, info.routeToHospital);
 
-    message = "Case " + numberToText(top.caseId) + " dispatched: ambulance "
-              + numberToText(ambulanceId) + " (distance " + numberToText(info.ambulanceDistance)
-              + ") goes to the patient, then to hospital " + numberToText(hospitalId)
+    message = "Recommended routes calculated for case " + numberToText(top.caseId) + ".";
+    return true;
+}
+
+bool System::dispatchNext(DispatchInfo& info, string& message) {
+    if (!getRecommendedDispatch(info, message)) {
+        return false;
+    }
+
+    Emergency* emergency = activeCases.find(info.caseId);
+    Ambulance* ambulance = ambulances.find(info.ambulanceId);
+    Hospital* hospital = hospitals.find(info.hospitalId);
+    if (emergency == nullptr || ambulance == nullptr || hospital == nullptr || waiting.isEmpty()
+        || waiting.peek().caseId != info.caseId) {
+        info = DispatchInfo();
+        message = "Internal error: the recommended dispatch resources changed before dispatch.";
+        return false;
+    }
+
+    WaitingEntry removed;
+    waiting.removeTop(removed);
+    ambulance->isFree = false;
+    hospital->availableBeds--;
+    emergency->ambulanceId = info.ambulanceId;
+    emergency->hospitalId = info.hospitalId;
+    eventCounter++;
+    emergency->changeStatus(DISPATCHED, eventCounter);
+
+    message = "Case " + numberToText(info.caseId) + " dispatched: ambulance "
+              + numberToText(info.ambulanceId) + " (distance " + numberToText(info.ambulanceDistance)
+              + ") goes to the patient, then to hospital " + numberToText(info.hospitalId)
               + " (distance " + numberToText(info.hospitalDistance) + ").";
     return true;
 }
@@ -385,9 +407,16 @@ bool System::markDelivered(int id, string& message) {
         return false;
     }
 
+    time_t deliveredAt = time(nullptr);
+    if (deliveredAt == static_cast<time_t>(-1)) {
+        message = "Could not record the hospital arrival timestamp for case " + numberToText(id) + ".";
+        return false;
+    }
+
     // All checks passed, so make the changes
     eventCounter++;
     emergency->changeStatus(DELIVERED, eventCounter);
+    emergency->deliveredAt = static_cast<long long>(deliveredAt);
     ambulance->isFree = true;
     ambulance->location = hospital->location;
 

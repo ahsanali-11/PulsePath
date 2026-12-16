@@ -62,16 +62,17 @@ struct Emergency {
     int ambulanceId;
     int hospitalId;
     int sequence;
+    long long deliveredAt;
     LinkedList<StatusEntry> history;
 
     Emergency()
         : id(0), patientName(""), emergencyType(""), location(0), severity(1),
-          status(WAITING), ambulanceId(NO_ID), hospitalId(NO_ID), sequence(0) {}
+          status(WAITING), ambulanceId(NO_ID), hospitalId(NO_ID), sequence(0), deliveredAt(0) {}
 
     Emergency(int caseId, const string& name, const string& type,
               int node, int sev, int sequenceNumber)
         : id(caseId), patientName(name), emergencyType(type), location(node), severity(sev),
-          status(WAITING), ambulanceId(NO_ID), hospitalId(NO_ID), sequence(sequenceNumber) {}
+          status(WAITING), ambulanceId(NO_ID), hospitalId(NO_ID), sequence(sequenceNumber), deliveredAt(0) {}
 
     // Sets the new status and adds it to the end of the history (O(1))
     void changeStatus(CaseStatus newStatus, int eventNumber) {

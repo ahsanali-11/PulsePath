@@ -8,10 +8,10 @@
 SHELL = cmd.exe
 
 CXX      = g++
-CXXFLAGS = -std=c++11 -Wall -Wextra -Iinclude
+CXXFLAGS = -std=c++17 -Wall -Wextra -Iinclude
 
 # Folders where SFML is installed. Change these if yours is elsewhere.
-SFML_DIR  = C:/SFML
+SFML_DIR  = C:/msys64/ucrt64
 GUI_FLAGS = -I$(SFML_DIR)/include
 GUI_LIBS  = -L$(SFML_DIR)/lib -lsfml-graphics -lsfml-window -lsfml-system
 

@@ -86,6 +86,9 @@ public:
     // returns false and changes nothing. On success info holds the routes.
     bool dispatchNext(DispatchInfo& info, string& message);
 
+    // Calculates the same assignment and routes as dispatchNext without changing state.
+    bool getRecommendedDispatch(DispatchInfo& info, string& message) const;
+
     // Dispatched -> Delivered. Frees the ambulance and moves it to the hospital's node.
     bool markDelivered(int id, string& message);
 
