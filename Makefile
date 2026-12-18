@@ -1,7 +1,7 @@
 # PulsePath Makefile
 # Run from the PulsePath folder.
 #   mingw32-make console   builds pulsepath.exe        (any MinGW g++)
-#   mingw32-make gui       builds pulsepath_gui.exe    (needs MinGW 7.3.0 and SFML)
+#   mingw32-make gui       builds pulsepath_gui.exe    (needs MinGW 7.3.0 and SFML 2.5.1)
 #   mingw32-make test      builds and runs all tests   (any MinGW g++)
 #   mingw32-make clean     removes built files
 
@@ -11,7 +11,7 @@ CXX      = g++
 CXXFLAGS = -std=c++17 -Wall -Wextra -Iinclude
 
 # Folders where SFML is installed. Change these if yours is elsewhere.
-SFML_DIR  = C:/msys64/ucrt64
+SFML_DIR  = C:/SFML-2.5.1
 GUI_FLAGS = -I$(SFML_DIR)/include
 GUI_LIBS  = -L$(SFML_DIR)/lib -lsfml-graphics -lsfml-window -lsfml-system
 

@@ -4,6 +4,10 @@
 #include <SFML/Graphics.hpp>
 #include <string>
 
+#if SFML_VERSION_MAJOR != 2 || SFML_VERSION_MINOR != 5 || SFML_VERSION_PATCH != 1
+#error PulsePath requires SFML 2.5.1
+#endif
+
 #if SFML_VERSION_MAJOR >= 3
 #define PP_MOUSE_LEFT sf::Mouse::Button::Left
 #define PP_KEYBOARD_ESCAPE sf::Keyboard::Key::Escape

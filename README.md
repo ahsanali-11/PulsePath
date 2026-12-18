@@ -32,7 +32,7 @@ PulsePath/
 ## Requirements
 
 - Windows with a C++17 MinGW or MSYS2 compiler.
-- SFML 3.x for the GUI (the source also keeps compatibility with SFML 2.x).
+- SFML 2.5.1 is required for the GUI.
 
 ## Build and run: console version
 
@@ -58,7 +58,7 @@ Copy-Item data data_demo -Recurse
 
 ## Build and run: GUI version
 
-1. Install SFML and set `SFML_DIR` in the Makefile if it is not `C:\msys64\ucrt64`.
+1. Install SFML 2.5.1 and set `SFML_DIR` in the Makefile if it is not `C:\SFML-2.5.1`.
 2. Copy `arial.ttf` from `C:\Windows\Fonts` into `assets`.
 3. Keep the matching SFML DLLs and compiler runtime DLLs available on `PATH`.
 4. Build with C++17:
@@ -69,7 +69,7 @@ are drawn with SFML shapes; the existing navigation, graph, route colors, and
 dispatch/delivery interactions remain in place.
 
 ```powershell
-$env:Path = "C:\msys64\ucrt64\bin;" + $env:Path
+$env:Path = "C:\SFML-2.5.1\bin;" + $env:Path
 g++ --version
 mingw32-make gui
 .\pulsepath_gui.exe data_demo
@@ -78,7 +78,7 @@ mingw32-make gui
 Without make:
 
 ```powershell
-g++ -std=c++17 -Wall -Wextra -Iinclude -IC:\msys64\ucrt64\include src\gui_main.cpp src\FileHandler.cpp src\System.cpp src\Graph.cpp -o pulsepath_gui.exe -LC:\msys64\ucrt64\lib -lsfml-graphics -lsfml-window -lsfml-system
+g++ -std=c++17 -Wall -Wextra -Iinclude -IC:\SFML-2.5.1\include src\gui_main.cpp src\FileHandler.cpp src\System.cpp src\Graph.cpp -o pulsepath_gui.exe -LC:\SFML-2.5.1\lib -lsfml-graphics -lsfml-window -lsfml-system
 ```
 
 ## Run the tests
